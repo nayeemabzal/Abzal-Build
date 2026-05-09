@@ -1,0 +1,4 @@
+[
+  { "id": 1, "company": "North Electric Co.", "trade": "Electrician", "contact": "Sam Parker", "quote": 5000 },
+  { "id": 2, "company": "Blue Roofing", "trade": "Roofer", "contact": "Marla Lee", "quote": 12000 }
+]

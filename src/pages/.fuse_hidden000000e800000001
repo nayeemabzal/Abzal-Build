@@ -1,0 +1,4216 @@
+import React, { useEffect, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import Badge from '../components/Badge'
+import BudgetBreakdown from '../components/BudgetBreakdown'
+import Card from '../components/Card'
+import ChangeOrderList from '../components/ChangeOrderList'
+import DocumentList from '../components/DocumentList'
+import ProjectWorkspacePage from '../components/projectWorkspace/ProjectWorkspacePage'
+import {
+  ProjectActivePane,
+  ProjectCommandHeader,
+  ProjectContextRail,
+  ProjectModuleRail,
+  ProjectPanelSection,
+  ProjectStatusStrip,
+  ProjectWorkspaceShell,
+  type ProjectModuleItem,
+  type ProjectStatusItem,
+} from '../components/projectWorkspace/ProjectWorkspaceLayout'
+import EstimateVarianceCard from '../components/estimates/EstimateVarianceCard'
+import EstimateBillingHandoff from '../components/finance/EstimateBillingHandoff'
+import PermitList from '../components/PermitList'
+import PhaseList from '../components/PhaseList'
+import PunchList from '../components/PunchList'
+import {
+  PageActionBar,
+  PageActionGrid,
+  PageDataRow,
+  PageInlineState,
+  PageShell,
+  PageStatePanel,
+  PageStateGrid,
+  PageStat,
+  PageActionTile,
+  PageTag,
+} from '../components/page/PageKit'
+import type { ProjectRecord } from '../data/types'
+import { useBuildFieldMode } from '../lib/fieldMode/BuildFieldModeContext'
+import { useBuildView } from '../lib/hooks/useBuildView'
+import type {
+  CommunicationWorkspaceView,
+  CompanyWorkspaceView,
+  EstimateWorkspaceView,
+  PresetCoverageLaneView,
+  TaskWorkspaceItem,
+} from '../lib/services/contracts'
+import type { BuildVendorAggregate } from '../lib/data/backendTypes'
+import { formatCompactDate, formatCurrency, formatLongDate, formatPercent } from '../utils/format'
+import {
+  getEstimateDetailPath,
+  getEstimateWorkspacePath,
+  getProjectDeliveryWatchPath,
+  getProjectDetailPath,
+  getProjectScheduleDeliveryPath,
+  getProjectScopedModulePath,
+  getProjectWorkbenchContext,
+  getProjectWorkbenchIntentLabel,
+  getProjectsWorkbenchLabel,
+  getProjectsWorkbenchPath,
+  getVendorDetailPath,
+  isProjectDetailTabKey,
+  projectDetailTabs,
+} from '../utils/projectDetailRouting'
+import { getFilteredPresetWatchRows } from '../utils/presetWatch'
+import {
+  getProjectAcquisitionTotal,
+  getProjectCarryingCostActual,
+  getProjectCarryingCostBudget,
+  getProjectDisplayType,
+  getProjectDispositionCosts,
+  getProjectDispositionTarget,
+  getProjectFinancialModules,
+  getProjectOutcomeValue,
+  getProjectPrimaryMetric,
+  getProjectProfitLabel,
+  getProjectProfitValue,
+  getProjectWatchMetric,
+  hasProjectAcquisitionModule,
+  hasProjectCarryingCostModule,
+  hasProjectDispositionModule,
+  isInvestmentStyleProject,
+  supportsRevenueTracking,
+} from '../utils/projectFinancialMode'
+import { getProjectEstimateVariance } from '../utils/estimateVariance'
+import { getProjectWorkbenchNextAction } from '../utils/projectWorkbench'
+import {
+  getInspectionEntries,
+  getRecentActivity,
+  getNextActions,
+  getBudgetRiskCategories,
+  getStatusTone,
+  getDocumentWatchRows,
+  getCloseoutReadinessRows,
+  getProjectPresetWatchRows,
+  TODAY,
+} from '../utils/projectDetailHelpers'
+
+const tabs = projectDetailTabs
+
+type TabKey = (typeof tabs)[number]
+
+const tabDescriptions: Record<TabKey, string> = {
+  Overview: 'Operational snapshot and next project move.',
+  Phases: 'Phase sequencing, uploads, and progress.',
+  Tasks: 'Open work, blockers, and assignees.',
+  Budget: 'Budget baseline, cost watch, and money posture.',
+  Estimating: 'Estimate versions, proposal output, and baseline carryover.',
+  Schedule: 'Milestones, inspections, deliveries, and timing.',
+  Docs: 'Project records and linked file visibility.',
+  Permits: 'Permit status, inspections, and corrections.',
+  'Change Orders': 'Scope change approvals and money impact.',
+  'Punch List': 'Closeout issues and due pressure.',
+  Logs: 'Daily field notes and work updates.',
+  'Team / Vendors': 'Team, trade, and partner context.',
+  Selections: 'Allowances, decisions, and lead times.',
+  Closeout: 'Final packet, warranties, and turnover readiness.',
+}
+
+const tabRoutes: Partial<Record<TabKey, string>> = {
+  Tasks: '/tasks',
+  Budget: '/finance',
+  Estimating: '/estimates',
+  Schedule: '/schedule',
+  Docs: '/documents',
+  Permits: '/permits',
+  'Change Orders': '/change-orders',
+  'Punch List': '/punch-list',
+  Logs: '/logs',
+  'Team / Vendors': '/vendors',
+  Closeout: '/closeout',
+}
+
+const tabDisplayLabels: Record<TabKey, string> = {
+  Overview: 'Overview',
+  Phases: 'Progress',
+  Tasks: 'Execution',
+  Budget: 'Financials',
+  Estimating: 'Estimator',
+  Schedule: 'Schedule',
+  Docs: 'Documents',
+  Permits: 'Inspections',
+  'Change Orders': 'Change Orders',
+  'Punch List': 'Punch List',
+  Logs: 'Field Logs',
+  'Team / Vendors': 'Team & Subs',
+  Selections: 'Selections',
+  Closeout: 'Closeout',
+}
+
+const workspaceTitles: Record<TabKey, string> = {
+  Overview: 'Project Workspace',
+  Phases: 'Progress Workspace',
+  Tasks: 'Execution Workspace',
+  Budget: 'Financial Workspace',
+  Estimating: 'Estimating Workspace',
+  Schedule: 'Schedule Workspace',
+  Docs: 'Document Workspace',
+  Permits: 'Inspection Workspace',
+  'Change Orders': 'Change Order Workspace',
+  'Punch List': 'Punch Workspace',
+  Logs: 'Field Activity Workspace',
+  'Team / Vendors': 'Trade Coverage Workspace',
+  Selections: 'Selection Workspace',
+  Closeout: 'Closeout Workspace',
+}
+
+const primaryPaneTabs: TabKey[] = [
+  'Overview',
+  'Budget',
+  'Estimating',
+  'Change Orders',
+  'Tasks',
+  'Permits',
+  'Docs',
+]
+
+const projectWorkspaceModules = [
+  'overview',
+  'financials',
+  'estimator',
+  'inspections',
+  'documents',
+  'progress',
+] as const
+
+type ProjectWorkspaceModuleId = (typeof projectWorkspaceModules)[number]
+
+function getRequestedProjectModule(
+  requestedTab: string | null,
+  fieldModeActive: boolean,
+): ProjectWorkspaceModuleId {
+  if (!requestedTab) {
+    return fieldModeActive ? 'overview' : 'financials'
+  }
+
+  switch (requestedTab) {
+    case 'Budget':
+    case 'Change Orders':
+      return 'financials'
+    case 'Estimating':
+      return 'estimator'
+    case 'Permits':
+      return 'inspections'
+    case 'Docs':
+      return 'documents'
+    case 'Phases':
+    case 'Tasks':
+    case 'Schedule':
+    case 'Logs':
+    case 'Team / Vendors':
+    case 'Selections':
+    case 'Closeout':
+      return 'progress'
+    case 'Overview':
+    default:
+      return 'overview'
+  }
+}
+
+function renderOverview(
+  project: ProjectRecord,
+  taskRows: TaskWorkspaceItem[],
+  recentCompletions: TaskWorkspaceItem[],
+  communicationWorkspace: CommunicationWorkspaceView,
+  companyWorkspace: CompanyWorkspaceView,
+) {
+  const scopedSchedulePath = getProjectScopedModulePath('/schedule', project.id)
+  const inspections = getInspectionEntries(project)
+  const blockedTasks = taskRows.filter((entry) => entry.task.blocked)
+  const overdueTasks = taskRows.filter((entry) => entry.overdue && entry.task.status !== 'Done')
+  const pendingSelections = project.selections.filter(
+    (selection) => !['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus),
+  )
+  const pendingChangeOrders = project.changeOrders.filter(
+    (changeOrder) => changeOrder.approvalStatus !== 'Approved',
+  )
+  const openPunchItems = project.punchItems.filter((item) => item.status !== 'Closed')
+  const recentActivity = getRecentActivity(project).slice(0, 4)
+  const nextActions = getNextActions(project, taskRows).slice(0, 4)
+  const revisedContractValue =
+    project.finance.contractValue + project.finance.approvedChangeOrderValue
+  const primaryFinancialMetric = getProjectPrimaryMetric(project)
+  const watchMetric = getProjectWatchMetric(project)
+  const profitLabel = getProjectProfitLabel(project.financialMode)
+  const profitValue = getProjectProfitValue(project)
+  const financialModules = getProjectFinancialModules(project)
+  const acquisitionTotal = getProjectAcquisitionTotal(project.finance)
+  const carryingBudget = getProjectCarryingCostBudget(project.finance)
+  const carryingActual = getProjectCarryingCostActual(project.finance)
+  const dispositionTarget = getProjectDispositionTarget(project.finance)
+  const dispositionCosts = getProjectDispositionCosts(project.finance)
+  const projectedOutcome = getProjectOutcomeValue(project.finance)
+  const nextInspection =
+    inspections.find((inspection) => inspection.scheduledDate >= TODAY) ?? inspections[0]
+  const latestUpload = [...project.documents].sort((left, right) =>
+    right.uploadedOn.localeCompare(left.uploadedOn),
+  )[0]
+  const projectCommunicationCoverage = communicationWorkspace.projectCoverage[0]
+  const ownerWorkflowRows = communicationWorkspace.workflows.slice(0, 2)
+  const presetWatchRows = getProjectPresetWatchRows(project, companyWorkspace)
+
+  return (
+    <div className="detail-card-grid">
+      <Card
+        title="Project Health Briefing"
+        subtitle="Identity, status, phase, and next moves."
+      >
+        <div className="detail-grid-strong">
+          <div className="detail-item">
+            <span>Client</span>
+            <strong>{project.clientName}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Workspace health</span>
+            <strong>{project.health}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Job type</span>
+            <strong>{getProjectDisplayType(project)}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Site lead</span>
+            <strong>{project.siteLead}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Current phase</span>
+            <strong>{project.currentPhase}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Next milestone</span>
+            <strong>{project.nextMilestone}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Target completion</span>
+            <strong>{formatLongDate(project.targetCompletionDate)}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Permit posture</span>
+            <strong>{project.permitStatus}</strong>
+          </div>
+          <div className="detail-item">
+            <span>Next inspection</span>
+            <strong>
+              {nextInspection
+                ? `${nextInspection.inspectionType} · ${formatCompactDate(nextInspection.scheduledDate)}`
+                : project.nextInspection}
+            </strong>
+          </div>
+          <div className="detail-item">
+            <span>Owner watch</span>
+            <strong>
+              {projectCommunicationCoverage
+                ? `${projectCommunicationCoverage.pendingItems} pending owner items`
+                : 'Owner workflow posture not yet surfaced'}
+            </strong>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Execution Watch" subtitle="The work items most likely to move the schedule today.">
+        <div className="mini-stat-grid">
+          <div className="phase-mini-stat">
+            <span>Overdue tasks</span>
+            <strong>{overdueTasks.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Pending selections</span>
+            <strong>{pendingSelections.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Pending COs</span>
+            <strong>{pendingChangeOrders.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Blocked tasks</span>
+            <strong>{blockedTasks.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Recent completions</span>
+            <strong>{recentCompletions.length}</strong>
+          </div>
+        </div>
+        <div className="stack">
+          {nextActions.length ? (
+            nextActions.map((action) => (
+              <PageDataRow
+                key={action?.id}
+                title={<strong>{action?.title}</strong>}
+                detail={action?.detail}
+                side={<PageTag tone={action?.tone}>Next</PageTag>}
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="empty"
+              eyebrow="Execution"
+              title="No immediate next-action pressure is visible"
+              detail="No urgent items need follow-through."
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card title="Budget Snapshot" subtitle="The fast financial read for the current job.">
+        <div className="mini-stat-grid">
+          <div className="phase-mini-stat">
+            <span>{primaryFinancialMetric.label}</span>
+            <strong>{formatCurrency(primaryFinancialMetric.value)}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>{project.financialMode === 'Budget-Only Project' ? 'Actual spend' : 'Actual cost'}</span>
+            <strong>{formatCurrency(project.finance.actualCost)}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Committed</span>
+            <strong>{formatCurrency(project.finance.committedCost)}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>{profitLabel}</span>
+            <strong>{formatCurrency(profitValue)}</strong>
+          </div>
+        </div>
+        <div className="stack">
+          <PageDataRow
+            to={getProjectScopedModulePath('/finance', project.id)}
+            title={<strong>{watchMetric.label} posture</strong>}
+            detail={
+              project.financialMode === 'Budget-Only Project'
+                ? `${formatCurrency(project.finance.remainingBudget)} remains against ${formatCurrency(project.finance.projectBudget)} of rehab budget on this project.`
+                : `${formatCurrency(project.finance.outstandingReceivables)} still open on this project`
+            }
+            meta={
+              <>
+                <span>{formatCurrency(project.finance.committedCost)} committed</span>
+                <span>
+                  {project.financialMode === 'Budget-Only Project'
+                    ? `${formatCurrency(project.finance.actualCost)} spent`
+                    : `${formatCurrency(project.finance.receivedToDate)} received`}
+                </span>
+              </>
+            }
+            side={<PageTag tone={watchMetric.tone}>{watchMetric.tone === 'warning' ? 'watch' : 'clear'}</PageTag>}
+          />
+        </div>
+      </Card>
+
+      {financialModules.length ? (
+        <Card
+          title="Flexible Financial Modules"
+          subtitle="Emphasize acquisition, rehab budget, carrying costs, or outcomes."
+        >
+          <PageActionGrid className="project-workflow-mini-grid">
+            {financialModules.map((module) => (
+              <PageActionTile
+                key={module.id}
+                eyebrow="Money Module"
+                title={<strong>{module.title}</strong>}
+                detail={module.detail}
+                context={`${module.metricLabel} ${formatCurrency(module.metricValue)}`}
+                to={
+                  module.id === 'project-outcome'
+                    ? '/closeout'
+                    : getProjectScopedModulePath('/finance', project.id)
+                }
+                tone={
+                  module.status === 'blocked'
+                    ? 'danger'
+                    : module.status === 'watch'
+                      ? 'warning'
+                      : 'info'
+                }
+              />
+            ))}
+          </PageActionGrid>
+        </Card>
+      ) : null}
+
+      <Card
+        title="Project Follow-Through"
+        subtitle="Next module handoffs and follow-through."
+      >
+        <PageActionGrid className="project-workflow-mini-grid">
+          <PageActionTile
+            eyebrow="Execution"
+            title={<strong>Move Blockers</strong>}
+            detail={`${blockedTasks.length} blocked and ${overdueTasks.length} overdue tasks are still shaping the near-term field path.`}
+            context="Use the task workspace to resolve blockers, due pressure, and assignee follow-through."
+            to="/tasks"
+            tone={blockedTasks.length || overdueTasks.length ? 'danger' : 'info'}
+          />
+          <PageActionTile
+            eyebrow="Compliance"
+            title={<strong>Advance Inspection Posture</strong>}
+            detail={
+              nextInspection
+                ? `${nextInspection.inspectionType} is ${nextInspection.result.toLowerCase()} for ${formatCompactDate(nextInspection.scheduledDate)}.`
+                : 'No upcoming inspection is currently surfaced from this project.'
+            }
+            context="Use the permit workspace when the next project move depends on inspection timing or correction follow-through."
+            to={getProjectScopedModulePath('/permits', project.id)}
+            tone={nextInspection ? getStatusTone(nextInspection.result) : 'neutral'}
+          />
+          <PageActionTile
+            eyebrow="Owner Flow"
+            title={<strong>Work Client Decisions</strong>}
+            detail={`${pendingSelections.length} pending selections and ${projectCommunicationCoverage?.pendingItems ?? 0} owner or billing items are still visible.`}
+            context="Use communications when approvals, next touches, or billing follow-up need a stronger owner-facing lane."
+            to={getProjectScopedModulePath('/communications', project.id)}
+            tone={pendingSelections.length || projectCommunicationCoverage?.pendingItems ? 'warning' : 'success'}
+          />
+          <PageActionTile
+            eyebrow="Turnover"
+            title={<strong>Keep Turnover Visible</strong>}
+            detail={`${openPunchItems.length} punch, ${project.closeout.warrantyItems.length} warranty shape finish.`}
+            context="Use closeout to keep punch, signoff, packet readiness, and warranty posture moving together."
+            to="/closeout"
+            tone={openPunchItems.length ? 'warning' : 'info'}
+          />
+        </PageActionGrid>
+      </Card>
+
+      <Card
+        title="Inspection And Timing"
+        subtitle="Upcoming inspection posture and field timing."
+      >
+        <div className="stack">
+          {inspections.length ? (
+            inspections.slice(0, 4).map((inspection) => (
+              <PageDataRow
+                key={inspection.id}
+                title={<strong>{inspection.inspectionType}</strong>}
+                detail={`${inspection.permitType} · ${inspection.result}`}
+                meta={
+                  <>
+                    <span>{formatCompactDate(inspection.scheduledDate)}</span>
+                    <span>{inspection.permitStatus}</span>
+                  </>
+                }
+                side={<PageTag tone={getStatusTone(inspection.result)}>{inspection.result}</PageTag>}
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="empty"
+              eyebrow="Field Timing"
+              title="No inspection timing is visible"
+              detail="Inspection and timing detail will surface here when the local project records carry permit-linked inspection data."
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Owner And Money Watch"
+        subtitle="Workflow and financial posture."
+      >
+        <div className="stack">
+          {projectCommunicationCoverage ? (
+            <PageDataRow
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={<strong>{projectCommunicationCoverage.projectName}</strong>}
+              detail={`${projectCommunicationCoverage.pendingItems} pending items · ${projectCommunicationCoverage.sentThisWeek} sends this week`}
+              meta={
+                <>
+                  <span>{projectCommunicationCoverage.primaryCategory}</span>
+                  <span>{projectCommunicationCoverage.nextTouchDate ?? 'Next touch not scheduled'}</span>
+                </>
+              }
+              side={
+                <PageTag tone={projectCommunicationCoverage.watchItems ? 'warning' : 'success'}>
+                  {projectCommunicationCoverage.watchItems} watch
+                </PageTag>
+              }
+            />
+          ) : null}
+
+          {ownerWorkflowRows.map((entry) => (
+            <PageDataRow
+              key={entry.workflow.id}
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={
+                <div className="row-title">
+                  <strong>{entry.workflow.title}</strong>
+                  <Badge tone={entry.attentionTone}>{entry.workflow.status}</Badge>
+                </div>
+              }
+              detail={`${entry.workflow.responsibleUserName} · ${entry.nextActionLabel}`}
+              meta={
+                <>
+                  <span>{entry.workflow.channel}</span>
+                  <span>{entry.workflow.linkedRecordLabel}</span>
+                </>
+              }
+            />
+          ))}
+
+          <PageDataRow
+            to={getProjectScopedModulePath('/finance', project.id)}
+            title={<strong>{watchMetric.label} follow-through</strong>}
+            detail={
+              project.financialMode === 'Budget-Only Project'
+                ? `${formatCurrency(project.finance.remainingBudget)} remains against ${formatCurrency(project.finance.projectBudget)} of rehab budget on the current job.`
+                : `${formatCurrency(project.finance.outstandingReceivables)} is still open on the current job.`
+            }
+            meta={
+              <>
+                <span>{formatCurrency(project.finance.committedCost)} committed</span>
+                <span>
+                  {project.financialMode === 'Budget-Only Project'
+                    ? `${formatCurrency(project.finance.actualCost)} spent`
+                    : `${formatCurrency(project.finance.receivedToDate)} received`}
+                </span>
+              </>
+            }
+            side={
+              <PageTag tone={watchMetric.tone}>{watchMetric.tone === 'warning' ? 'watch' : 'clear'}</PageTag>
+            }
+          />
+        </div>
+      </Card>
+
+      <Card title="Recent Activity" subtitle="Logs, uploads, and decision movement.">
+        <div className="stack">
+          {recentActivity.length ? (
+            recentActivity.map((item) => (
+              <PageDataRow
+                key={item.id}
+                eyebrow={formatCompactDate(item.date)}
+                title={<strong>{item.title}</strong>}
+                detail={item.detail}
+                side={<Badge tone={item.tone}>{formatCompactDate(item.date)}</Badge>}
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="empty"
+              eyebrow="Recent Activity"
+              title="No recent project activity is visible"
+              detail={`Uploads, logs, and decision movement will show here once the local provider records new activity for ${project.name}.`}
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Workspace Defaults Watch"
+        subtitle="Presets surfacing pressure against this job."
+      >
+        <div className="stack">
+          {presetWatchRows.length ? (
+            presetWatchRows.map((lane) => (
+              <PageDataRow
+                key={lane.id}
+                to={lane.route}
+                title={
+                  <div className="row-title">
+                    <strong>{lane.title}</strong>
+                    <Badge tone={getStatusTone(lane.status)}>{lane.status}</Badge>
+                  </div>
+                }
+                detail={lane.detail}
+                meta={
+                  lane.previewItems.length ? (
+                    <>
+                      {lane.previewItems.slice(0, 2).map((item) => (
+                        <span key={item}>{item}</span>
+                      ))}
+                    </>
+                  ) : (
+                    <span>No active project-linked preset previews</span>
+                  )
+                }
+                side={
+                  <PageTag tone={lane.metricValue > 0 ? 'warning' : 'neutral'}>
+                    {lane.metricValue} {lane.metricLabel.toLowerCase()}
+                  </PageTag>
+                }
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="empty"
+              eyebrow="Defaults Watch"
+              title="No company preset pressure is currently landing on this job"
+              detail="Shared finance, schedule, document, and communication defaults are staged, but this project is not currently surfacing a preset-linked watch item."
+            />
+          )}
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+function renderCommandOverview(
+  project: ProjectRecord,
+  taskRows: TaskWorkspaceItem[],
+  recentCompletions: TaskWorkspaceItem[],
+  estimateWorkspace: EstimateWorkspaceView,
+  communicationWorkspace: CommunicationWorkspaceView,
+  companyWorkspace: CompanyWorkspaceView,
+) {
+  const scopedSchedulePath = getProjectScopedModulePath('/schedule', project.id)
+  const financePath = getProjectScopedModulePath('/finance', project.id)
+  const permitsPath = getProjectScopedModulePath('/permits', project.id)
+  const logsPath = getProjectScopedModulePath('/logs', project.id)
+  const documentsPath = getProjectScopedModulePath('/documents', project.id)
+  const communicationsPath = getProjectScopedModulePath('/communications', project.id)
+  const estimatorPath = getEstimateWorkspacePath({ projectId: project.id })
+  const inspections = getInspectionEntries(project)
+  const blockedTasks = taskRows.filter((entry) => entry.task.blocked)
+  const overdueTasks = taskRows.filter((entry) => entry.overdue && entry.task.status !== 'Done')
+  const pendingSelections = project.selections.filter(
+    (selection) => !['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus),
+  )
+  const pendingChangeOrders = project.changeOrders.filter(
+    (changeOrder) => changeOrder.approvalStatus !== 'Approved',
+  )
+  const openPunchItems = project.punchItems.filter((item) => item.status !== 'Closed')
+  const recentActivity = getRecentActivity(project).slice(0, 4)
+  const nextActions = getNextActions(project, taskRows).slice(0, 3)
+  const revisedContractValue =
+    project.finance.contractValue + project.finance.approvedChangeOrderValue
+  const primaryFinancialMetric = getProjectPrimaryMetric(project)
+  const watchMetric = getProjectWatchMetric(project)
+  const profitLabel = getProjectProfitLabel(project.financialMode)
+  const profitValue = getProjectProfitValue(project)
+  const financialModules = getProjectFinancialModules(project)
+  const projectedOutcome = getProjectOutcomeValue(project.finance)
+  const estimateVariance = getProjectEstimateVariance(project, estimateWorkspace.items)
+  const nextInspection =
+    inspections.find((inspection) => inspection.scheduledDate >= TODAY) ?? inspections[0]
+  const latestUpload = [...project.documents].sort((left, right) =>
+    right.uploadedOn.localeCompare(left.uploadedOn),
+  )[0]
+  const projectCommunicationCoverage = communicationWorkspace.projectCoverage[0]
+  const presetWatchRows = getProjectPresetWatchRows(project, companyWorkspace)
+  const ownerCallHref = project.team[0]?.phone ? `tel:${project.team[0].phone}` : null
+  const ownerSmsHref = project.team[0]?.phone ? `sms:${project.team[0].phone}` : null
+  const overviewFinancialTitle =
+    project.financialMode === 'Budget-Only Project' ? 'Budget Workspace' : 'Financial Workspace'
+  const overviewFinancialSubtitle =
+    project.financialMode === 'Budget-Only Project'
+      ? 'Scope budget, estimate baseline, and rehab cost posture stay together in one project lane.'
+      : 'Billing posture, estimate baseline, and live cost stay together in one project lane.'
+  const overviewSideMoneyTitle =
+    project.financialMode === 'Budget-Only Project' ? 'Budget Watch' : 'Billing'
+
+  return (
+    <div className="cmd-overview-grid">
+      <div className="cmd-overview-main">
+        <Card
+          title="Control Center"
+          subtitle="Next move, stage, and owner watch."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Next move</span>
+              <strong>{nextActions[0]?.title ?? 'Clear for now'}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Stage</span>
+              <strong>{project.currentPhase}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Owner watch</span>
+              <strong>{projectCommunicationCoverage?.pendingItems ?? 0}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Closeout</span>
+              <strong>{openPunchItems.length ? 'Blocked' : 'Clear'}</strong>
+            </div>
+          </div>
+          <div className="stack">
+            {nextActions.length ? (
+              nextActions.map((action) => (
+                <PageDataRow
+                  key={action?.id}
+                  title={<strong>{action?.title}</strong>}
+                  detail={action?.detail}
+                  side={<PageTag tone={action?.tone}>next</PageTag>}
+                />
+              ))
+            ) : (
+              <PageInlineState
+                tone="success"
+                title="No immediate blockers are driving the next move"
+                detail="The project currently has a clean command lane and no urgent follow-through signal."
+              />
+            )}
+          </div>
+          <PageActionGrid className="project-workflow-mini-grid">
+            <PageActionTile
+              eyebrow="Execution"
+              title={<strong>Open task lane</strong>}
+              detail={`${blockedTasks.length} blocked and ${overdueTasks.length} overdue tasks still sit inside the live project queue.`}
+              context="Resolve blockers, due pressure, and field execution."
+              to="/tasks"
+              tone={blockedTasks.length || overdueTasks.length ? 'danger' : 'info'}
+            />
+            <PageActionTile
+              eyebrow="Owner Flow"
+              title={<strong>Advance owner workflow</strong>}
+              detail={`${pendingSelections.length} pending selections and ${pendingChangeOrders.length} open change orders still need visibility.`}
+              context="Keep client approvals and billing follow-through aligned."
+              to={communicationsPath}
+              tone={pendingSelections.length || pendingChangeOrders.length ? 'warning' : 'success'}
+            />
+          </PageActionGrid>
+        </Card>
+
+        <Card
+          title="Field Activity"
+          subtitle="Crew movement, logs, and inspections."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Open tasks</span>
+              <strong>{taskRows.filter((entry) => entry.task.status !== 'Done').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Recent completions</span>
+              <strong>{recentCompletions.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Inspections</span>
+              <strong>{inspections.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Latest upload</span>
+              <strong>{latestUpload ? 'Ready' : 'None yet'}</strong>
+            </div>
+          </div>
+          <div className="stack">
+            {recentActivity.length ? (
+              recentActivity.map((item) => (
+                <PageDataRow
+                  key={item.id}
+                  eyebrow={formatCompactDate(item.date)}
+                  title={<strong>{item.title}</strong>}
+                  detail={item.detail}
+                  side={<Badge tone={item.tone}>{formatCompactDate(item.date)}</Badge>}
+                />
+              ))
+            ) : (
+              <PageInlineState
+                tone="neutral"
+                title="No recent field activity is visible yet"
+                detail="Daily logs, uploads, and recent completions will surface here as the local project record moves."
+              />
+            )}
+          </div>
+          <PageActionBar compact>
+            <Link className="button" to={logsPath}>
+              Open Field Logs
+            </Link>
+            <Link className="button button-secondary" to={scopedSchedulePath}>
+              Open Schedule
+            </Link>
+            <Link className="button button-secondary" to={permitsPath}>
+              Open Inspections
+            </Link>
+          </PageActionBar>
+        </Card>
+
+        <Card title={overviewFinancialTitle} subtitle={overviewFinancialSubtitle}>
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>{primaryFinancialMetric.label}</span>
+              <strong>{formatCurrency(primaryFinancialMetric.value)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>{project.financialMode === 'Budget-Only Project' ? 'Actual spend' : 'Actual cost'}</span>
+              <strong>{formatCurrency(project.finance.actualCost)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Estimate baseline</span>
+              <strong>
+                {estimateVariance
+                  ? formatCurrency(estimateVariance.estimatedInternalCost)
+                  : 'Not staged'}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>{profitLabel}</span>
+              <strong>{formatCurrency(profitValue)}</strong>
+            </div>
+          </div>
+          <div className="stack">
+            <PageDataRow
+              to={financePath}
+              title={<strong>{watchMetric.label} posture</strong>}
+              detail={
+                project.financialMode === 'Budget-Only Project'
+                  ? `${formatCurrency(project.finance.remainingBudget)} remains against ${formatCurrency(project.finance.projectBudget)} of rehab budget.`
+                  : `${formatCurrency(project.finance.outstandingReceivables)} remains open against ${formatCurrency(project.finance.billedToDate)} billed.`
+              }
+              meta={
+                <>
+                  <span>{formatCurrency(project.finance.committedCost)} committed</span>
+                  <span>
+                    {project.financialMode === 'Budget-Only Project'
+                      ? `${formatCurrency(project.finance.totalInvested)} invested`
+                      : `${formatCurrency(project.finance.receivedToDate)} received`}
+                  </span>
+                </>
+              }
+              side={
+                <PageTag tone={watchMetric.tone}>
+                  {watchMetric.tone === 'warning' ? 'watch' : 'clear'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={estimatorPath}
+              title={<strong>Estimate baseline</strong>}
+              detail={
+                estimateVariance
+                  ? `${estimateVariance.versionLabel} carries ${formatCurrency(estimateVariance.estimatedSellTotal)} sell and ${formatCurrency(estimateVariance.estimatedInternalCost)} internal cost into this job.`
+                  : 'No approved or active estimate baseline is staged against this project yet.'
+              }
+              meta={
+                estimateVariance ? (
+                  <>
+                    <span>{estimateVariance.watchBucketCount} watch bucket{estimateVariance.watchBucketCount === 1 ? '' : 's'}</span>
+                    <span>{estimateVariance.overBucketCount} over bucket{estimateVariance.overBucketCount === 1 ? '' : 's'}</span>
+                  </>
+                ) : (
+                  <span>Open the estimator to stage grouped scope and proposal output.</span>
+                )
+              }
+              side={
+                <PageTag tone={estimateVariance ? estimateVariance.summaryTone : 'warning'}>
+                  estimate
+                </PageTag>
+              }
+            />
+            {financialModules.length ? (
+              <PageDataRow
+                to={project.financialMode === 'Budget-Only Project' ? '/project-outcomes' : financePath}
+                title={<strong>{financialModules[0].title}</strong>}
+                detail={financialModules[0].detail}
+                meta={
+                  <>
+                    <span>{financialModules.length} active module{financialModules.length === 1 ? '' : 's'}</span>
+                    <span>
+                      {financialModules[0].metricLabel} {formatCurrency(financialModules[0].metricValue)}
+                    </span>
+                  </>
+                }
+                side={
+                  <PageTag tone={financialModules[0].status === 'blocked' ? 'danger' : financialModules[0].status === 'watch' ? 'warning' : 'info'}>
+                    module
+                  </PageTag>
+                }
+              />
+            ) : null}
+          </div>
+          <PageActionBar compact>
+            <Link className="button" to={financePath}>
+              {project.financialMode === 'Budget-Only Project' ? 'Open Budget Lane' : 'Open Billing'}
+            </Link>
+            <Link className="button button-secondary" to={estimatorPath}>
+              Open Estimator
+            </Link>
+            <Link className="button button-secondary" to={`/purchase-orders?project=${project.id}`}>
+              Purchase Orders
+            </Link>
+          </PageActionBar>
+        </Card>
+      </div>
+
+      <div className="cmd-overview-side">
+        <Card
+          title={overviewSideMoneyTitle}
+          subtitle={
+            project.financialMode === 'Budget-Only Project'
+              ? 'Budget drawdown, estimate carryover, and final outcome posture.'
+              : 'Receivables, revised value, and invoice follow-through from the project frame.'
+          }
+        >
+          <div className="stack">
+            <PageDataRow
+              title={<strong>{project.financialMode === 'Budget-Only Project' ? 'Project budget' : 'Revised value'}</strong>}
+              detail={formatCurrency(project.financialMode === 'Budget-Only Project' ? project.finance.projectBudget : revisedContractValue)}
+              side={<PageTag tone="info">live</PageTag>}
+            />
+            <PageDataRow
+              title={<strong>{project.financialMode === 'Budget-Only Project' ? 'Remaining budget' : 'Open receivables'}</strong>}
+              detail={formatCurrency(project.financialMode === 'Budget-Only Project' ? project.finance.remainingBudget : project.finance.outstandingReceivables)}
+              side={<PageTag tone={watchMetric.tone}>{watchMetric.label}</PageTag>}
+            />
+            <PageDataRow
+              title={<strong>{project.financialMode === 'Budget-Only Project' ? 'Projected outcome' : 'Paid to date'}</strong>}
+              detail={formatCurrency(project.financialMode === 'Budget-Only Project' ? projectedOutcome : project.finance.receivedToDate)}
+              side={
+                <PageTag tone={project.financialMode === 'Budget-Only Project' ? (projectedOutcome > 0 ? 'success' : 'warning') : 'success'}>
+                  {project.financialMode === 'Budget-Only Project' ? 'outcome' : 'received'}
+                </PageTag>
+              }
+            />
+          </div>
+        </Card>
+
+        <Card title="Client & Site" subtitle="Ownership, contact, and site coverage.">
+          <div className="stack">
+            <PageDataRow
+              title={<strong>{project.clientName}</strong>}
+              detail={project.address}
+              meta={
+                <>
+                  <span>{getProjectDisplayType(project)}</span>
+                  <span>{project.siteLead || 'Site lead unassigned'}</span>
+                </>
+              }
+              side={<PageTag tone="neutral">{project.projectType}</PageTag>}
+            />
+          </div>
+          <PageActionBar compact>
+            {ownerCallHref ? (
+              <a className="button button-secondary" href={ownerCallHref}>
+                Call
+              </a>
+            ) : null}
+            {ownerSmsHref ? (
+              <a className="button button-secondary" href={ownerSmsHref}>
+                Text
+              </a>
+            ) : null}
+            <Link className="button" to={communicationsPath}>
+              Owner Workflow
+            </Link>
+          </PageActionBar>
+        </Card>
+
+        <Card title="Project Snapshot" subtitle="Health, timing, and audit posture in one compact side rail.">
+          <div className="stack">
+            <PageDataRow
+              title={<strong>Project health</strong>}
+              detail={`${project.health} · ${blockedTasks.length ? `${blockedTasks.length} blocked task${blockedTasks.length === 1 ? '' : 's'}` : 'No blockers'}`}
+              side={<PageTag tone={getStatusTone(project.health)}>{project.health}</PageTag>}
+            />
+            <PageDataRow
+              title={<strong>Next inspection</strong>}
+              detail={
+                nextInspection
+                  ? `${nextInspection.inspectionType} · ${formatCompactDate(nextInspection.scheduledDate)}`
+                  : project.permitStatus
+              }
+              side={<PageTag tone={nextInspection ? getStatusTone(nextInspection.result) : 'neutral'}>permit</PageTag>}
+            />
+            <PageDataRow
+              title={<strong>Timeline</strong>}
+              detail={`${project.nextMilestone} · ${formatCompactDate(project.nextMilestoneDate)}`}
+              meta={
+                <>
+                  <span>Target end {formatCompactDate(project.targetCompletionDate)}</span>
+                  <span>{project.percentComplete}% complete</span>
+                </>
+              }
+              side={<PageTag tone="info">timeline</PageTag>}
+            />
+            <PageDataRow
+              title={<strong>Audit trail</strong>}
+              detail={recentActivity[0]?.title ?? 'No recent activity'}
+              meta={
+                <>
+                  <span>{recentActivity[0] ? formatCompactDate(recentActivity[0].date) : 'Awaiting activity'}</span>
+                  <span>{latestUpload?.name ?? 'No recent upload'}</span>
+                </>
+              }
+              side={<PageTag tone={recentActivity[0]?.tone ?? 'neutral'}>recent</PageTag>}
+            />
+            {presetWatchRows[0] ? (
+              <PageDataRow
+                to={presetWatchRows[0].route}
+                title={<strong>{presetWatchRows[0].title}</strong>}
+                detail={presetWatchRows[0].detail}
+                side={
+                  <PageTag tone={presetWatchRows[0].metricValue > 0 ? 'warning' : 'neutral'}>
+                    {presetWatchRows[0].metricValue} {presetWatchRows[0].metricLabel.toLowerCase()}
+                  </PageTag>
+                }
+              />
+            ) : null}
+          </div>
+          <PageActionBar compact>
+            <Link className="button button-secondary" to={documentsPath}>
+              Documents
+            </Link>
+            <Link className="button button-secondary" to={permitsPath}>
+              Inspections
+            </Link>
+            <Link className="button" to={scopedSchedulePath}>
+              Timeline
+            </Link>
+          </PageActionBar>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+function renderEstimatingTab(
+  project: ProjectRecord,
+  estimateWorkspace: EstimateWorkspaceView,
+) {
+  const estimateItems = estimateWorkspace.items.filter(
+    (item) => item.estimate.projectId === project.id || item.linkedProject?.id === project.id,
+  )
+  const estimateVariance = getProjectEstimateVariance(project, estimateItems)
+  const approvedEstimate = estimateItems.find((item) => item.estimate.status === 'approved') ?? null
+  const proposalReadyCount = estimateItems.filter((item) => item.proposalReady).length
+  const internalBudgetCount = estimateItems.filter((item) => item.internalBudgetMode).length
+  const vendorQuoteCount = estimateItems.reduce(
+    (total, item) => total + item.linkedVendorQuotes.length,
+    0,
+  )
+  const totalSellValue = estimateItems.reduce((total, item) => total + item.sellTotal, 0)
+  const totalInternalCost = estimateItems.reduce(
+    (total, item) => total + item.internalCostTotal,
+    0,
+  )
+  const estimatorPath = getEstimateWorkspacePath({ projectId: project.id })
+
+  return (
+    <div className="detail-card-grid">
+      <Card
+        title="Estimate Summary"
+        subtitle="Scope, version, proposal, and budget comparison."
+      >
+        <div className="mini-stat-grid">
+          <div className="phase-mini-stat">
+            <span>Estimate rows</span>
+            <strong>{estimateItems.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Approved</span>
+            <strong>{estimateItems.filter((item) => item.estimate.status === 'approved').length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Proposal ready</span>
+            <strong>{proposalReadyCount}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Quote support</span>
+            <strong>{vendorQuoteCount}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Sell total</span>
+            <strong>{formatCurrency(totalSellValue)}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Internal cost</span>
+            <strong>{formatCurrency(totalInternalCost)}</strong>
+          </div>
+        </div>
+      </Card>
+
+      <EstimateVarianceCard
+        variance={estimateVariance}
+        title="Estimate Baseline Comparison"
+        subtitle="Estimate posture vs. actual and committed cost."
+        estimateTo={
+          approvedEstimate
+            ? getEstimateDetailPath(approvedEstimate.estimate.id, { projectId: project.id })
+            : estimatorPath
+        }
+        financeTo={getProjectScopedModulePath('/finance', project.id)}
+        emptyTitle="No estimate baseline is ready for comparison yet"
+        emptyDetail="Approve or advance a project-linked estimate first, and this lane will compare the baseline against live project cost without turning finance into the estimator."
+        compact
+      />
+
+      <Card
+        title="Estimator Queue"
+        subtitle="Manage scope, quotes, and version changes."
+      >
+        <PageActionBar compact>
+          <Link className="button" to={estimatorPath}>
+            Open Estimator
+          </Link>
+          {approvedEstimate ? (
+            <Link
+              className="button button-secondary"
+              to={getEstimateDetailPath(approvedEstimate.estimate.id, { projectId: project.id })}
+            >
+              Open Approved Version
+            </Link>
+          ) : null}
+        </PageActionBar>
+        <div className="stack">
+          {estimateItems.length ? (
+            estimateItems.map((item) => (
+              <PageDataRow
+                key={item.estimate.id}
+                to={getEstimateDetailPath(item.estimate.id, { projectId: project.id })}
+                title={
+                  <div className="row-title">
+                    <strong>{item.estimate.title}</strong>
+                    <Badge tone={item.estimate.status === 'approved' ? 'success' : item.estimate.status === 'sent' ? 'warning' : 'info'}>
+                      {item.estimate.status}
+                    </Badge>
+                    <PageTag tone={item.internalBudgetMode ? 'info' : 'success'}>
+                      {item.internalBudgetMode ? 'budget output' : 'proposal output'}
+                    </PageTag>
+                  </div>
+                }
+                detail={item.attentionNote}
+                meta={
+                  <>
+                    <span>{item.estimate.groupingMode}</span>
+                    <span>{item.activeVersion.name}</span>
+                    <span>{formatCompactDate(item.activeVersion.pricingDate)}</span>
+                  </>
+                }
+                side={
+                  <div className="estimate-row-side">
+                    <strong>{formatCurrency(item.sellTotal)}</strong>
+                    <span>
+                      {item.internalBudgetMode
+                        ? `${item.activeVersion.scopeGroups.length} groups`
+                        : `${formatPercent(item.grossMargin)} margin`}
+                    </span>
+                  </div>
+                }
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Estimating"
+              title="No project-linked estimates are visible"
+              detail="Open the embedded estimator to stage quick budgets, detailed grouped scope, or proposal output for this project."
+            />
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Estimator Follow-Through"
+        subtitle="Tie estimate output to budget and records."
+      >
+        <div className="stack">
+          <PageDataRow
+            to={estimatorPath}
+            title={<strong>Grouped scope builder</strong>}
+            detail="Build estimates can group by phase, division, area, or budget bucket without inheriting electrical-first structure."
+            meta={
+              <>
+                <span>{proposalReadyCount} proposal ready</span>
+                <span>{internalBudgetCount} internal budget</span>
+              </>
+            }
+            side={<PageTag tone="info">builder</PageTag>}
+          />
+          <PageDataRow
+            to={getProjectScopedModulePath('/documents', project.id)}
+            title={<strong>Proposal and estimate records</strong>}
+            detail="Proposal PDFs, internal estimate output, quote packets, and workbook exports should stay tied back to project records."
+            meta={<span>{vendorQuoteCount} linked quote packet{vendorQuoteCount === 1 ? '' : 's'}</span>}
+            side={<PageTag tone={vendorQuoteCount ? 'success' : 'warning'}>docs</PageTag>}
+          />
+          <PageDataRow
+            to={getProjectScopedModulePath('/finance', project.id)}
+            title={<strong>Budget baseline carryover</strong>}
+            detail="Approved estimate posture should inform project budget watch later without turning estimating into actual-cost accounting."
+            meta={<span>{project.financialMode}</span>}
+            side={<PageTag tone="warning">budget</PageTag>}
+          />
+        </div>
+      </Card>
+
+      <EstimateBillingHandoff
+        projectId={project.id}
+        projectName={project.name}
+        financialMode={project.financialMode}
+      />
+    </div>
+  )
+}
+
+function renderTabBody(
+  project: ProjectRecord,
+  activeTab: TabKey,
+  vendors: BuildVendorAggregate[],
+  taskRows: TaskWorkspaceItem[],
+  recentCompletions: TaskWorkspaceItem[],
+  estimateWorkspace: EstimateWorkspaceView,
+  communicationWorkspace: CommunicationWorkspaceView,
+  companyWorkspace: CompanyWorkspaceView,
+) {
+  const scopedSchedulePath = getProjectScopedModulePath('/schedule', project.id)
+  const scopedDeliverySchedulePath = getProjectScheduleDeliveryPath(project.id)
+  const scopedDeliveryWatchPath = getProjectDeliveryWatchPath(project.id)
+  const inspections = getInspectionEntries(project)
+  const primaryFinancialMetric = getProjectPrimaryMetric(project)
+  const watchMetric = getProjectWatchMetric(project)
+  const profitLabel = getProjectProfitLabel(project.financialMode)
+  const profitValue = getProjectProfitValue(project)
+  const financialModules = getProjectFinancialModules(project)
+  const acquisitionTotal = getProjectAcquisitionTotal(project.finance)
+  const carryingBudget = getProjectCarryingCostBudget(project.finance)
+  const carryingActual = getProjectCarryingCostActual(project.finance)
+  const dispositionTarget = getProjectDispositionTarget(project.finance)
+  const dispositionCosts = getProjectDispositionCosts(project.finance)
+  const projectedOutcome = getProjectOutcomeValue(project.finance)
+  const estimateVariance = getProjectEstimateVariance(project, estimateWorkspace.items)
+  const pendingChangeOrders = project.changeOrders.filter(
+    (changeOrder) => changeOrder.approvalStatus !== 'Approved',
+  )
+  const pendingSelections = project.selections.filter(
+    (selection) => !['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus),
+  )
+  const openPunchItems = project.punchItems.filter((item) => item.status !== 'Closed')
+  const openTasks = taskRows.filter((entry) => entry.task.status !== 'Done')
+  const blockedTasks = taskRows.filter((entry) => entry.task.blocked)
+  const budgetRiskCategories = getBudgetRiskCategories(project)
+  const topBudgetCategory = budgetRiskCategories[0]
+  const nextInspection =
+    inspections.find((inspection) => inspection.scheduledDate >= TODAY) ?? inspections[0]
+  const nextDelivery =
+    project.schedule.find((item) => item.type === 'Delivery' && item.date >= TODAY) ??
+    project.schedule.find((item) => item.type === 'Delivery')
+  const latestUpload = [...project.documents].sort((left, right) =>
+    right.uploadedOn.localeCompare(left.uploadedOn),
+  )[0]
+  const correctionRows = inspections.flatMap((inspection) =>
+    inspection.corrections.map((correction) => ({
+      id: `${inspection.id}-${correction}`,
+      inspectionType: inspection.inspectionType,
+      correction,
+      reinspectionDate: inspection.reinspectionDate,
+    })),
+  )
+  const currentPhase =
+    project.phases.find((phase) => phase.name === project.currentPhase) ??
+    project.phases.find((phase) => phase.status === 'In Progress')
+  const nextPhase = project.phases.find((phase) => phase.status === 'Upcoming')
+  const projectVisibleDocuments = project.documents.filter((document) => document.projectLevelVisible)
+  const inspectionDocumentCount = project.documents.filter(
+    (document) => document.sourceType === 'Inspection',
+  ).length
+  const changeOrderDocumentCount = project.documents.filter(
+    (document) => document.sourceType === 'Change Order',
+  ).length
+  const dailyLogDocumentCount = project.documents.filter(
+    (document) => document.sourceType === 'Daily Log',
+  ).length
+  const closeoutDocumentCount = project.documents.filter(
+    (document) => document.sourceType === 'Closeout',
+  ).length
+  const recordOnlyDocumentCount = project.documents.filter(
+    (document) => !document.projectLevelVisible,
+  ).length
+  const documentSourceCounts = Object.entries(
+    project.documents.reduce<Record<string, number>>((counts, document) => {
+      counts[document.sourceType] = (counts[document.sourceType] ?? 0) + 1
+      return counts
+    }, {}),
+  )
+  const documentWatchRows = getDocumentWatchRows(
+    project,
+    inspections,
+    pendingChangeOrders,
+    pendingSelections,
+  )
+  const delayedScheduleItems = project.schedule.filter(
+    (item) => item.status === 'Delayed' || item.status === 'Requested',
+  )
+  const upcomingScheduleItems = [...project.schedule]
+    .sort((left, right) => left.date.localeCompare(right.date))
+    .slice(0, 4)
+  const logRows = [...project.logs].sort((left, right) => right.date.localeCompare(left.date))
+  const latestLog = logRows[0]
+  const vendorCoverageWatch = vendors.filter(
+    (vendor) => vendor.complianceStatus !== 'current' || !vendor.packetReady,
+  )
+  const leadTradePartner = vendors[0]
+  const openChangeOrderValue = pendingChangeOrders.reduce(
+    (total, changeOrder) => total + changeOrder.addedCost - changeOrder.creditAmount,
+    0,
+  )
+  const closeoutReadinessRows = getCloseoutReadinessRows(project)
+  const projectCommunicationCoverage = communicationWorkspace.projectCoverage[0]
+  const ownerWorkflowRows = communicationWorkspace.workflows.slice(0, 2)
+  const selectionDocumentCount = project.documents.filter(
+    (document) => document.sourceType === 'Selection',
+  ).length
+  const overAllowanceSelections = project.selections.filter(
+    (selection) => selection.actualCost > selection.allowanceAmount,
+  )
+  const paymentWatchCount = vendors.filter(
+    (vendor) => !['current', 'paid'].includes(vendor.paymentStatus.toLowerCase()),
+  ).length
+  const totalVendorQuoteAmount = vendors.reduce((total, vendor) => total + vendor.quoteAmount, 0)
+  const latestScheduledTrade =
+    [...vendors]
+      .filter((vendor) => vendor.scheduledDate >= TODAY)
+      .sort((left, right) => left.scheduledDate.localeCompare(right.scheduledDate))[0] ??
+    leadTradePartner
+  const closeoutPendingCount = closeoutReadinessRows.filter(
+    (row) => getStatusTone(row.value) !== 'success',
+  ).length
+  const nextSelectionInstall =
+    [...pendingSelections]
+      .filter((selection) => selection.installDate >= TODAY)
+      .sort((left, right) => left.installDate.localeCompare(right.installDate))[0] ??
+    pendingSelections[0]
+
+  if (activeTab === 'Overview') {
+    return renderCommandOverview(
+      project,
+      taskRows,
+      recentCompletions,
+      estimateWorkspace,
+      communicationWorkspace,
+      companyWorkspace,
+    )
+  }
+
+  if (activeTab === 'Estimating') {
+    return renderEstimatingTab(project, estimateWorkspace)
+  }
+
+  if (activeTab === 'Phases') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Phase Briefing"
+          subtitle="Sequencing, uploads, next handoff."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Total phases</span>
+              <strong>{project.phases.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>In progress</span>
+              <strong>{project.phases.filter((phase) => phase.status === 'In Progress').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Upcoming</span>
+              <strong>{project.phases.filter((phase) => phase.status === 'Upcoming').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Phase uploads</span>
+              <strong>
+                {project.phases.reduce((total, phase) => total + phase.uploadCount, 0)}
+              </strong>
+            </div>
+          </div>
+          <div className="stack">
+            {currentPhase ? (
+              <PageDataRow
+                title={<strong>{currentPhase.name}</strong>}
+                detail={currentPhase.notes}
+                meta={
+                  <>
+                    <span>{currentPhase.status}</span>
+                    <span>{currentPhase.taskCount} tasks</span>
+                    <span>{currentPhase.uploadCount} uploads</span>
+                  </>
+                }
+                side={<PageTag tone={getStatusTone(currentPhase.status)}>{currentPhase.status}</PageTag>}
+              />
+            ) : null}
+            {nextPhase ? (
+              <PageDataRow
+                title={<strong>Next handoff: {nextPhase.name}</strong>}
+                detail={nextPhase.notes}
+                meta={
+                  <>
+                    <span>{formatCompactDate(nextPhase.startDate)}</span>
+                    <span>{nextPhase.taskCount} tasks staged</span>
+                  </>
+                }
+                side={<PageTag tone="info">next</PageTag>}
+              />
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Phase Handoff"
+                title="No upcoming phase handoff is visible"
+                detail="No separate upcoming phase visible."
+              />
+            )}
+          </div>
+        </Card>
+
+        <Card title="Phase Control" subtitle="Project sequencing view.">
+          <PageActionBar compact>
+            <Link className="button" to="/tasks">
+              Open Task Lane
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/logs', project.id)}>
+              Open Field Logs
+            </Link>
+          </PageActionBar>
+          {project.phases.length ? (
+            <PhaseList phases={project.phases} />
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Phase Control"
+              title="No project phases are visible"
+              detail="Awaiting structured phase data."
+            />
+          )}
+        </Card>
+
+        <Card
+          title="Phase Follow-Through"
+          subtitle="Next moves in current phase."
+        >
+          <div className="stack">
+            {currentPhase ? (
+              <>
+                <PageDataRow
+                  to="/tasks"
+                  title={<strong>Move current-phase execution</strong>}
+                  detail={`${taskRows.filter((entry) => entry.task.phase === currentPhase.name && entry.task.status !== 'Done').length} open tasks in ${currentPhase.name}.`}
+                  meta={
+                    <>
+                      <span>{blockedTasks.filter((entry) => entry.task.phase === currentPhase.name).length} blocked</span>
+                      <span>{currentPhase.taskCount} total tasks</span>
+                    </>
+                  }
+                  side={<PageTag tone="warning">tasks</PageTag>}
+                />
+                <PageDataRow
+                  to={getProjectScopedModulePath('/documents', project.id)}
+                  title={<strong>Review phase-linked records</strong>}
+                  detail={`${project.documents.filter((document) => document.sourceType === 'Phase').length} records tied to phase.`}
+                  meta={
+                    <>
+                      <span>{currentPhase.uploadCount} uploads in phase</span>
+                      <span>{latestUpload ? latestUpload.name : 'No recent upload'}</span>
+                    </>
+                  }
+                  side={<PageTag tone="neutral">docs</PageTag>}
+                />
+                <PageDataRow
+                  to={scopedSchedulePath}
+                  title={<strong>Keep the next handoff on schedule</strong>}
+                  detail={
+                    nextPhase
+                      ? `${nextPhase.name} is next handoff.`
+                      : `${upcomingScheduleItems.length} scheduled item${upcomingScheduleItems.length === 1 ? '' : 's'} shape the lane.`
+                  }
+                  meta={
+                    nextPhase ? (
+                      <>
+                        <span>{formatCompactDate(nextPhase.startDate)}</span>
+                        <span>{project.nextMilestone}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{project.nextMilestone}</span>
+                        <span>
+                          {upcomingScheduleItems[0]
+                            ? `${upcomingScheduleItems[0].title} - ${formatCompactDate(upcomingScheduleItems[0].date)}`
+                            : 'No scheduled handoff'}
+                        </span>
+                      </>
+                    )
+                  }
+                  side={<PageTag tone="info">schedule</PageTag>}
+                />
+                <PageDataRow
+                  to={getProjectScopedModulePath('/logs', project.id)}
+                  title={<strong>Carry field memory into the next phase move</strong>}
+                  detail={
+                    latestLog
+                      ? latestLog.workCompleted
+                      : 'No recent log entry.'
+                  }
+                  meta={
+                    latestLog ? (
+                      <>
+                        <span>{formatCompactDate(latestLog.date)}</span>
+                        <span>{latestLog.linkedPhase}</span>
+                      </>
+                    ) : undefined
+                  }
+                  side={<PageTag tone={latestLog ? 'neutral' : 'warning'}>logs</PageTag>}
+                />
+              </>
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Current Phase"
+                title="No active phase follow-through is visible"
+                detail="No current phase with staged context."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Tasks') {
+    return (
+      <div className="detail-card-grid">
+        <Card title="Task Summary" subtitle="Open work, blockers, execution.">
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Open tasks</span>
+              <strong>{openTasks.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Blocked</span>
+              <strong>{taskRows.filter((entry) => entry.task.blocked).length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Done</span>
+              <strong>{taskRows.filter((entry) => entry.task.status === 'Done').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Recent completions</span>
+              <strong>{recentCompletions.length}</strong>
+            </div>
+          </div>
+        </Card>
+        <Card title="Task Queue" subtitle="Phase, assignee, due date, priority.">
+          <PageActionBar compact>
+            <Link className="button" to="/tasks">
+              Open Task Module
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/logs', project.id)}>
+              Open Daily Logs
+            </Link>
+          </PageActionBar>
+          <div className="stack">
+            {taskRows.length ? (
+              taskRows.map((entry) => (
+                <PageDataRow
+                  key={entry.task.id}
+                  eyebrow={entry.task.phase}
+                  title={
+                    <div className="row-title">
+                      <strong>{entry.task.title}</strong>
+                      <Badge tone={entry.statusTone}>{entry.task.status}</Badge>
+                      {entry.task.blocked ? <PageTag tone="danger">Blocked</PageTag> : null}
+                    </div>
+                  }
+                  detail={`${entry.task.assignee} · ${entry.task.priority}`}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(entry.task.dueDate)}</span>
+                      <span>{entry.linkedRecords[0]?.label ?? entry.task.dependency ?? 'No dependency'}</span>
+                      <span>{entry.blockerDetail}</span>
+                    </>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Task Queue"
+                title="No project task rows are visible"
+                detail="Awaiting shared task workspace data."
+              />
+            )}
+          </div>
+        </Card>
+        <Card title="Recent Completions" subtitle="Project-relevant task completions.">
+          <div className="stack">
+            {recentCompletions.length ? (
+              recentCompletions.map((entry) => (
+                <PageDataRow
+                  key={entry.task.id}
+                  eyebrow={entry.task.phase}
+                  title={
+                    <div className="row-title">
+                      <strong>{entry.task.title}</strong>
+                      <Badge tone="success">Done</Badge>
+                    </div>
+                  }
+                  detail={`${entry.task.assignee} · ${entry.linkedRecords[0]?.label ?? 'Execution record'}`}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(entry.task.completedDate ?? entry.task.dueDate)}</span>
+                      <span>{entry.task.priority}</span>
+                    </>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Empty State"
+                title="No recent task completions are visible"
+                detail="Awaiting shared task history."
+              />
+            )}
+          </div>
+        </Card>
+        <Card
+          title="Task Follow-Through"
+          subtitle="Move field execution with project context."
+        >
+          <div className="stack">
+            <PageDataRow
+              to="/tasks"
+              title={<strong>Resolve execution lane</strong>}
+              detail={`${blockedTasks.length} blocked tasks and ${taskRows.filter((entry) => entry.dueThisWeek).length} tasks due this week need attention.`}
+              meta={
+                <>
+                  <span>{openTasks.length} open tasks</span>
+                  <span>{recentCompletions.length} recent completions</span>
+                </>
+              }
+              side={
+                <PageTag tone={blockedTasks.length ? 'danger' : 'info'}>
+                  {blockedTasks.length ? 'pressure' : 'clear'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={<strong>Check owner dependency posture</strong>}
+              detail={`${projectCommunicationCoverage?.pendingItems ?? 0} owner/billing items may affect follow-through.`}
+              meta={
+                <>
+                  <span>{pendingSelections.length} pending selections</span>
+                  <span>{pendingChangeOrders.length} open COs</span>
+                </>
+              }
+              side={<PageTag tone="warning">owner</PageTag>}
+            />
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Budget') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title={
+            project.financialMode === 'Budget-Only Project'
+              ? 'Budget Control'
+              : project.financialMode === 'Hybrid Project'
+                ? 'Budget + Revenue Control'
+                : 'Budget Control'
+          }
+          subtitle="Cost table, budget, procurement, risk."
+        >
+          <PageActionBar compact>
+            <Link className="button" to={getProjectScopedModulePath('/finance', project.id)}>
+              Open Finance Module
+            </Link>
+            <Link className="button button-secondary" to={`/purchase-orders?project=${project.id}`}>
+              Purchase Orders
+            </Link>
+            <Link
+              className="button button-secondary"
+              to={
+                project.financialMode === 'Budget-Only Project'
+                  ? '/closeout'
+                  : getProjectScopedModulePath('/communications', project.id)
+              }
+            >
+              {project.financialMode === 'Budget-Only Project' ? 'Outcome Watch' : 'Owner Billing Watch'}
+            </Link>
+          </PageActionBar>
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Actual cost</span>
+              <strong>{formatCurrency(project.finance.actualCost)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Committed</span>
+              <strong>{formatCurrency(project.finance.committedCost)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Pending CO value</span>
+              <strong>{formatCurrency(project.finance.pendingChangeOrderValue)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Vendor watch</span>
+              <strong>{vendorCoverageWatch.length}</strong>
+            </div>
+          </div>
+          <BudgetBreakdown budget={project.finance} financialMode={project.financialMode} />
+        </Card>
+        <EstimateVarianceCard
+          variance={estimateVariance}
+          title="Estimate Baseline vs Live Cost"
+          subtitle="Compare estimate vs live cost."
+          estimateTo={getEstimateWorkspacePath({ projectId: project.id })}
+          financeTo={getProjectScopedModulePath('/finance', project.id)}
+          emptyTitle="No estimate baseline is staged inside the budget lane yet"
+          emptyDetail="This project can still carry budget watch on its own, but estimate variance will appear here once an approved or active project-linked estimate is available."
+        />
+        {financialModules.length ? (
+          <Card
+            title="Mode-Specific Financial Modules"
+            subtitle="Modular financial sections."
+          >
+            <PageActionGrid className="project-workflow-mini-grid">
+              {financialModules.map((module) => (
+                <PageActionTile
+                  key={module.id}
+                  eyebrow="Module"
+                  title={<strong>{module.title}</strong>}
+                  detail={module.detail}
+                  context={`${module.metricLabel} ${formatCurrency(module.metricValue)}`}
+                  to={
+                    module.id === 'project-outcome'
+                      ? '/closeout'
+                      : getProjectScopedModulePath('/finance', project.id)
+                  }
+                  tone={
+                    module.status === 'blocked'
+                      ? 'danger'
+                      : module.status === 'watch'
+                        ? 'warning'
+                        : 'info'
+                  }
+                />
+              ))}
+            </PageActionGrid>
+          </Card>
+        ) : null}
+        <Card title="Budget Risk Flags" subtitle="Categories where remaining room is tightening first.">
+          <div className="stack">
+            {budgetRiskCategories.length ? (
+              budgetRiskCategories.map((category) => (
+                <PageDataRow
+                  key={category.label}
+                  title={<strong>{category.label}</strong>}
+                  detail={`Estimated ${formatCurrency(category.estimated)} · committed ${formatCurrency(category.committed)}`}
+                  side={
+                    <PageTag tone={category.remaining < 0 ? 'danger' : 'warning'}>
+                      {formatCurrency(category.remaining)} remaining
+                    </PageTag>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Budget Risk"
+                title="No budget risk categories are visible"
+                detail="Awaiting category-level detail."
+              />
+            )}
+          </div>
+        </Card>
+        <Card
+          title="Cost And Procurement Watch"
+          subtitle="Category, vendor, cost signals."
+        >
+          <div className="stack">
+            <PageDataRow
+              to={getProjectScopedModulePath('/finance', project.id)}
+              title={<strong>{topBudgetCategory?.label ?? 'No category pressure is visible'}</strong>}
+              detail={
+                topBudgetCategory
+                  ? `${formatCurrency(topBudgetCategory.actual)} actual - ${formatCurrency(topBudgetCategory.committed)} committed against ${formatCurrency(topBudgetCategory.estimated)} estimated`
+                  : 'The current finance record is not surfacing a category under visible pressure.'
+              }
+              side={
+                <PageTag tone={topBudgetCategory ? (topBudgetCategory.remaining < 0 ? 'danger' : 'warning') : 'success'}>
+                  {topBudgetCategory ? 'category' : 'clear'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={`/purchase-orders?project=${project.id}`}
+              title={<strong>Committed-cost workbench</strong>}
+              detail={`${formatCurrency(project.finance.committedCost)} committed to budget.`}
+              meta={
+                <>
+                  <span>{vendorCoverageWatch.length} vendor watch items</span>
+                  <span>{formatCurrency(project.finance.remainingBudget)} remaining budget</span>
+                </>
+              }
+              side={<PageTag tone={vendorCoverageWatch.length ? 'warning' : 'info'}>po</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/vendors', project.id)}
+              title={<strong>{leadTradePartner?.company ?? 'No lead trade partner is linked'}</strong>}
+              detail={
+                leadTradePartner
+                  ? `${leadTradePartner.trade} - ${formatCurrency(leadTradePartner.quoteAmount)} quote - ${leadTradePartner.packetReady ? 'packet ready' : 'packet pending'}`
+                  : 'Trade and vendor cost posture will surface here once the project carries linked outside partner coverage.'
+              }
+              meta={
+                leadTradePartner ? (
+                  <>
+                    <span>{leadTradePartner.contact}</span>
+                    <span>{leadTradePartner.paymentStatus}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={vendorCoverageWatch.length ? 'warning' : 'neutral'}>vendor</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/documents', project.id)}
+              title={<strong>Supporting cost packet visibility</strong>}
+              detail={
+                latestUpload
+                  ? `${latestUpload.name} supports budget and scope.`
+                  : 'No recent linked record.'
+              }
+              meta={
+                <>
+                  <span>{changeOrderDocumentCount} change-order docs</span>
+                  <span>{recordOnlyDocumentCount} record-only files</span>
+                </>
+              }
+              side={<PageTag tone={latestUpload ? 'info' : 'warning'}>docs</PageTag>}
+            />
+          </div>
+        </Card>
+        {hasProjectAcquisitionModule(project) ? (
+          <Card
+            title="Acquisition / Purchase"
+            subtitle="Acquisition and purchase posture."
+          >
+            <div className="mini-stat-grid">
+              <div className="phase-mini-stat">
+                <span>Purchase price</span>
+                <strong>{formatCurrency(project.finance.purchasePrice ?? 0)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Acquisition total</span>
+                <strong>{formatCurrency(acquisitionTotal)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Close date</span>
+                <strong>{project.finance.acquisition?.closingDate ?? 'Not set'}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Due diligence</span>
+                <strong>{formatCurrency(project.finance.acquisition?.dueDiligenceCosts ?? 0)}</strong>
+              </div>
+            </div>
+            <div className="stack">
+              <PageDataRow
+                title={<strong>Title and legal</strong>}
+                detail="Title, legal, and closing costs."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.acquisition?.titleFees ?? 0)} title</span>
+                    <span>{formatCurrency(project.finance.acquisition?.attorneyFees ?? 0)} legal</span>
+                  </>
+                }
+                side={<PageTag tone={acquisitionTotal > 0 ? 'info' : 'warning'}>acquisition</PageTag>}
+              />
+              <PageDataRow
+                title={<strong>Entry fees and funding</strong>}
+                detail="Acquisition and lender fees separate."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.acquisition?.acquisitionFees ?? 0)} fees</span>
+                    <span>{formatCurrency(project.finance.acquisition?.lenderFees ?? 0)} lender</span>
+                  </>
+                }
+                side={<PageTag tone="neutral">fees</PageTag>}
+              />
+            </div>
+          </Card>
+        ) : null}
+        {hasProjectCarryingCostModule(project) ? (
+          <Card
+            title="Carrying Costs"
+            subtitle="Holding-cost posture."
+          >
+            <div className="mini-stat-grid">
+              <div className="phase-mini-stat">
+                <span>Carry budget</span>
+                <strong>{formatCurrency(carryingBudget)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Carry actual</span>
+                <strong>{formatCurrency(carryingActual)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Interest + taxes</span>
+                <strong>
+                  {formatCurrency(
+                    (project.finance.carryingCosts?.loanInterestBudget ?? 0) +
+                      (project.finance.carryingCosts?.taxesBudget ?? 0),
+                  )}
+                </strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Insurance + utilities</span>
+                <strong>
+                  {formatCurrency(
+                    (project.finance.carryingCosts?.insuranceBudget ?? 0) +
+                      (project.finance.carryingCosts?.utilitiesBudget ?? 0),
+                  )}
+                </strong>
+              </div>
+            </div>
+            <div className="stack">
+              <PageDataRow
+                title={<strong>Recurring carry items</strong>}
+                detail="Interest, insurance, utilities, taxes."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.carryingCosts?.loanInterestBudget ?? 0)} interest</span>
+                    <span>{formatCurrency(project.finance.carryingCosts?.insuranceBudget ?? 0)} insurance</span>
+                    <span>{formatCurrency(project.finance.carryingCosts?.utilitiesBudget ?? 0)} utilities</span>
+                    <span>{formatCurrency(project.finance.carryingCosts?.taxesBudget ?? 0)} taxes</span>
+                  </>
+                }
+                side={
+                  <PageTag tone={carryingActual > carryingBudget && carryingBudget > 0 ? 'danger' : 'warning'}>
+                    carry
+                  </PageTag>
+                }
+              />
+              <PageDataRow
+                title={<strong>Maintenance and presentation hold</strong>}
+                detail="Maintenance, storage, staging."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.carryingCosts?.maintenanceBudget ?? 0)} maintenance</span>
+                    <span>{formatCurrency(project.finance.carryingCosts?.stagingStorageBudget ?? 0)} staging / storage</span>
+                  </>
+                }
+                side={<PageTag tone="info">hold</PageTag>}
+              />
+            </div>
+          </Card>
+        ) : null}
+        {hasProjectDispositionModule(project) || isInvestmentStyleProject(project) ? (
+          <Card
+            title="Sale / Disposition + Outcome"
+            subtitle="Resale and disposition posture."
+          >
+            <div className="mini-stat-grid">
+              <div className="phase-mini-stat">
+                <span>Sale target</span>
+                <strong>{formatCurrency(dispositionTarget)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Disposition costs</span>
+                <strong>{formatCurrency(dispositionCosts)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Projected outcome</span>
+                <strong>{formatCurrency(projectedOutcome)}</strong>
+              </div>
+              <div className="phase-mini-stat">
+                <span>Actual outcome</span>
+                <strong>{formatCurrency(project.finance.outcome?.actualNetOutcome ?? 0)}</strong>
+              </div>
+            </div>
+            <div className="stack">
+              <PageDataRow
+                to="/closeout"
+                title={<strong>Disposition prep</strong>}
+                detail="Closing costs and sale packet."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.disposition?.realtorFees ?? 0)} realtor</span>
+                    <span>{formatCurrency(project.finance.disposition?.sellerConcessions ?? 0)} concessions</span>
+                    <span>{project.finance.disposition?.closingDate ?? 'Close date TBD'}</span>
+                  </>
+                }
+                side={<PageTag tone={dispositionTarget > 0 ? 'info' : 'warning'}>sale</PageTag>}
+              />
+              <PageDataRow
+                to={getProjectScopedModulePath('/finance', project.id)}
+                title={<strong>Outcome summary</strong>}
+                detail="Outcome-first project closeout."
+                meta={
+                  <>
+                    <span>{formatCurrency(project.finance.totalInvested)} total invested</span>
+                    <span>{formatCurrency(projectedOutcome)} projected net</span>
+                  </>
+                }
+                side={<PageTag tone={projectedOutcome > 0 ? 'success' : 'warning'}>outcome</PageTag>}
+              />
+            </div>
+          </Card>
+        ) : null}
+        <Card
+          title="Money And Scope Watch"
+          subtitle="Money posture and changes."
+        >
+          <div className="stack">
+            <PageDataRow
+              to={getProjectScopedModulePath('/finance', project.id)}
+              title={<strong>{watchMetric.label}</strong>}
+              detail={
+                project.financialMode === 'Budget-Only Project'
+                  ? `${formatCurrency(project.finance.remainingBudget)} remains against ${formatCurrency(project.finance.projectBudget)} of rehab budget.`
+                  : `${formatCurrency(project.finance.outstandingReceivables)} remains open against ${formatCurrency(project.finance.billedToDate)} billed.`
+              }
+              meta={
+                <>
+                  <span>
+                    {project.financialMode === 'Budget-Only Project'
+                      ? `${formatCurrency(project.finance.actualCost)} spent`
+                      : `${formatCurrency(project.finance.receivedToDate)} received`}
+                  </span>
+                  <span>{formatCurrency(profitValue)} {profitLabel.toLowerCase()}</span>
+                </>
+              }
+              side={
+                <PageTag tone={watchMetric.tone}>
+                  {watchMetric.tone === 'warning' ? 'watch' : 'clear'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to="/change-orders"
+              title={<strong>Open change-order value</strong>}
+              detail={`${pendingChangeOrders.length} pending COs currently represent ${formatCurrency(openChangeOrderValue)} in pending scope.`}
+              meta={
+                <>
+                  <span>{formatCurrency(project.finance.approvedChangeOrderValue)} approved</span>
+                  <span>{formatCurrency(project.finance.pendingChangeOrderValue)} pending</span>
+                </>
+              }
+              side={<PageTag tone={pendingChangeOrders.length ? 'warning' : 'success'}>scope</PageTag>}
+            />
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Schedule') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Timing Summary"
+          subtitle="Milestones, deliveries, inspection."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Scheduled events</span>
+              <strong>{project.schedule.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Inspections</span>
+              <strong>{project.schedule.filter((item) => item.type === 'Inspection').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Deliveries</span>
+              <strong>{project.schedule.filter((item) => item.type === 'Delivery').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Timing watch</span>
+              <strong>{delayedScheduleItems.length}</strong>
+            </div>
+          </div>
+          <div className="stack">
+            <PageDataRow
+              title={<strong>{nextInspection?.inspectionType ?? 'No inspection scheduled'}</strong>}
+              detail={
+                nextInspection
+                  ? `${nextInspection.result} · ${formatCompactDate(nextInspection.scheduledDate)}`
+                  : 'The project schedule is not currently surfacing an upcoming inspection.'
+              }
+              side={<PageTag tone={nextInspection ? getStatusTone(nextInspection.result) : 'neutral'}>inspection</PageTag>}
+            />
+            <PageDataRow
+              to={scopedDeliveryWatchPath}
+              title={<strong>{nextDelivery?.title ?? 'No delivery is scheduled'}</strong>}
+              detail={
+                nextDelivery
+                  ? `${nextDelivery.status} · ${formatCompactDate(nextDelivery.date)} · ${nextDelivery.responsible}`
+                  : 'The project is not currently surfacing a delivery-linked material handoff.'
+              }
+              side={<PageTag tone={nextDelivery ? getStatusTone(nextDelivery.status) : 'neutral'}>delivery</PageTag>}
+            />
+          </div>
+        </Card>
+
+        <Card title="Production Schedule" subtitle="Milestones, inspections, deliveries.">
+          <PageActionBar compact>
+            <Link className="button" to={scopedSchedulePath}>
+              Open Schedule Module
+            </Link>
+            <Link className="button button-secondary" to={scopedDeliveryWatchPath}>
+              Delivery Watch
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/permits', project.id)}>
+              Open Permits
+            </Link>
+          </PageActionBar>
+          <div className="stack">
+            {upcomingScheduleItems.length ? (
+              upcomingScheduleItems.map((item) => (
+                <div key={item.id} className="timeline-row">
+                  <div className="timeline-line" />
+                  <div className="timeline-content">
+                    <div className="row-title">
+                      <strong>{item.title}</strong>
+                      <Badge
+                        tone={
+                          item.type === 'Inspection'
+                            ? 'warning'
+                            : item.type === 'Delivery'
+                              ? 'info'
+                              : 'neutral'
+                        }
+                      >
+                        {item.type}
+                      </Badge>
+                    </div>
+                    <div className="list-kicker">
+                      {formatLongDate(item.date)} · {item.window} · {item.responsible}
+                    </div>
+                    <p className="helper-text">{item.notes}</p>
+                  </div>
+                  <div className="list-meta">
+                    <span>{item.status}</span>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Schedule"
+                title="No schedule events are visible"
+                detail="Awaiting schedule records."
+              />
+            )}
+          </div>
+        </Card>
+
+        <Card
+          title="Schedule Follow-Through"
+          subtitle="Timing risks and handoffs."
+        >
+          <div className="stack">
+            {delayedScheduleItems.length ? (
+              delayedScheduleItems.slice(0, 4).map((item) => (
+                <PageDataRow
+                  key={item.id}
+                  to={
+                    item.type === 'Inspection'
+                      ? getProjectScopedModulePath('/permits', project.id)
+                      : item.type === 'Delivery'
+                        ? scopedDeliveryWatchPath
+                        : scopedSchedulePath
+                  }
+                  title={<strong>{item.title}</strong>}
+                  detail={`${item.status} · ${item.responsible}`}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(item.date)}</span>
+                      <span>{item.type}</span>
+                    </>
+                  }
+                  side={<PageTag tone={getStatusTone(item.status)}>{item.status}</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Timing Watch"
+                title="No timing pressure is currently visible"
+                detail="No delayed or requested events."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Docs') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Document Summary"
+          subtitle="File coverage and ownership."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Total files</span>
+              <strong>{project.documents.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Project-visible</span>
+              <strong>{projectVisibleDocuments.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Inspection-linked</span>
+              <strong>{inspectionDocumentCount}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Recent upload</span>
+              <strong>{latestUpload ? formatCompactDate(latestUpload.uploadedOn) : 'None'}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Record-only</span>
+              <strong>{recordOnlyDocumentCount}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>CO / closeout</span>
+              <strong>{changeOrderDocumentCount + closeoutDocumentCount}</strong>
+            </div>
+          </div>
+          <div className="stack">
+            {latestUpload ? (
+              <PageDataRow
+                title={<strong>{latestUpload.name}</strong>}
+                detail={`${latestUpload.sourceType} · ${latestUpload.sourceLabel}`}
+                meta={
+                  <>
+                    <span>{latestUpload.category}</span>
+                    <span>{latestUpload.uploadedBy}</span>
+                  </>
+                }
+                side={
+                  <PageTag tone={latestUpload.projectLevelVisible ? 'success' : 'warning'}>
+                    {latestUpload.projectLevelVisible ? 'visible' : 'record only'}
+                  </PageTag>
+                }
+              />
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Document Hub"
+                title="No project documents are visible"
+                detail="Awaiting document metadata."
+              />
+            )}
+          </div>
+        </Card>
+
+        <Card title="Project Document Hub" subtitle="Central document context.">
+          <PageActionBar compact>
+            <Link className="button" to={getProjectScopedModulePath('/documents', project.id)}>
+              Open Document Module
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/permits', project.id)}>
+              Review Compliance Docs
+            </Link>
+            <Link className="button button-secondary" to="/change-orders">
+              Review Scope Packet
+            </Link>
+          </PageActionBar>
+          {project.documents.length ? (
+            <DocumentList documents={project.documents} />
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Documents"
+              title="No project document rows are visible"
+              detail="Awaiting linked metadata."
+            />
+          )}
+        </Card>
+
+        <Card
+          title="Record And Packet Follow-Through"
+          subtitle="Records own files in hub."
+        >
+          <div className="stack">
+            <PageDataRow
+              to={getProjectScopedModulePath('/permits', project.id)}
+              title={<strong>Inspection packet visibility</strong>}
+              detail={
+                inspectionDocumentCount
+                  ? `${inspectionDocumentCount} inspection-linked file${inspectionDocumentCount === 1 ? '' : 's'} are already visible from the project frame.`
+                  : 'No inspection-linked file is currently visible from the project frame.'
+              }
+              meta={
+                nextInspection ? (
+                  <>
+                    <span>{nextInspection.inspectionType}</span>
+                    <span>{formatCompactDate(nextInspection.scheduledDate)}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={inspectionDocumentCount ? 'success' : 'warning'}>permits</PageTag>}
+            />
+            <PageDataRow
+              to="/change-orders"
+              title={<strong>Scope packet coverage</strong>}
+              detail={
+                changeOrderDocumentCount
+                  ? `${changeOrderDocumentCount} change-order-linked file${changeOrderDocumentCount === 1 ? '' : 's'} are supporting active scope movement.`
+                  : 'No change-order-linked file is currently visible from the project hub.'
+              }
+              meta={
+                <>
+                  <span>{pendingChangeOrders.length} pending COs</span>
+                  <span>{formatCurrency(openChangeOrderValue)} unresolved value</span>
+                </>
+              }
+              side={<PageTag tone={changeOrderDocumentCount ? 'info' : 'warning'}>scope</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/logs', project.id)}
+              title={<strong>Field memory and closeout packet coverage</strong>}
+              detail={`${dailyLogDocumentCount} daily-log file${dailyLogDocumentCount === 1 ? '' : 's'} and ${closeoutDocumentCount} closeout file${closeoutDocumentCount === 1 ? '' : 's'} currently roll up into the project hub.`}
+              meta={
+                latestLog ? (
+                  <>
+                    <span>{formatCompactDate(latestLog.date)}</span>
+                    <span>{latestLog.linkedPhase}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={dailyLogDocumentCount || closeoutDocumentCount ? 'neutral' : 'warning'}>
+                  packet
+                </PageTag>
+              }
+            />
+            {documentWatchRows.length ? (
+              documentWatchRows.map((row) => (
+                <PageDataRow
+                  key={row?.id}
+                  title={<strong>{row?.title}</strong>}
+                  detail={row?.detail}
+                  side={<PageTag tone={row?.tone}>watch</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Document Watch"
+                title="No document coverage gaps are visible"
+                detail="No major coverage gaps."
+              />
+            )}
+
+            {documentSourceCounts.length ? (
+              documentSourceCounts.map(([sourceType, count]) => (
+                <PageDataRow
+                  key={sourceType}
+                  title={<strong>{sourceType}</strong>}
+                  detail={`${count} linked file${count === 1 ? '' : 's'} currently roll up from this source lane.`}
+                  side={<PageTag tone="neutral">{count}</PageTag>}
+                />
+              ))
+            ) : null}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Permits') {
+    return (
+      <div className="detail-card-grid">
+        <Card title="Permit Summary" subtitle="Permits, inspections, corrections.">
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Permits</span>
+              <strong>{project.permits.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Scheduled inspections</span>
+              <strong>
+                {inspections.filter((inspection) => inspection.result === 'Scheduled').length}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Corrections</span>
+              <strong>
+                {inspections.reduce((total, inspection) => total + inspection.corrections.length, 0)}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Next inspection</span>
+              <strong>{nextInspection ? formatCompactDate(nextInspection.scheduledDate) : 'None'}</strong>
+            </div>
+          </div>
+        </Card>
+        <Card title="Permits And Inspections" subtitle="Permit records and outcomes.">
+          <PageActionBar compact>
+            <Link className="button" to={getProjectScopedModulePath('/permits', project.id)}>
+              Open Permit Module
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/documents', project.id)}>
+              Review Permit Docs
+            </Link>
+          </PageActionBar>
+          {project.permits.length ? (
+            <PermitList permits={project.permits} />
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Permits"
+              title="No permit records are visible"
+              detail="Awaiting compliance data."
+            />
+          )}
+        </Card>
+        <Card
+          title="Correction And Approval Watch"
+          subtitle="Corrections and approval status."
+        >
+          <div className="stack">
+            {correctionRows.length ? (
+              correctionRows.map((row) => (
+                <PageDataRow
+                  key={row.id}
+                  to={getProjectScopedModulePath('/permits', project.id)}
+                  title={<strong>{row.inspectionType}</strong>}
+                  detail={row.correction}
+                  meta={
+                    <>
+                      <span>{row.reinspectionDate ? `Reinspect ${formatCompactDate(row.reinspectionDate)}` : 'Reinspection not scheduled'}</span>
+                    </>
+                  }
+                  side={<PageTag tone="warning">correction</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Corrections"
+                title="No active correction items are visible"
+                detail="No unresolved corrections."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Change Orders') {
+    return (
+      <div className="detail-card-grid">
+        <Card title="Change Order Summary" subtitle="Change-order value and posture.">
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Pending COs</span>
+              <strong>{pendingChangeOrders.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Pending value</span>
+              <strong>
+                {formatCurrency(
+                  pendingChangeOrders.reduce(
+                    (total, changeOrder) =>
+                      total + changeOrder.addedCost - changeOrder.creditAmount,
+                    0,
+                  ),
+                )}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Approved CO value</span>
+              <strong>{formatCurrency(project.finance.approvedChangeOrderValue)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>CO docs</span>
+              <strong>{changeOrderDocumentCount}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Owner packets</span>
+              <strong>{ownerWorkflowRows.length}</strong>
+            </div>
+          </div>
+        </Card>
+        <Card title="Change Order Register" subtitle="Scope, value, time, impact.">
+          <PageActionBar compact>
+            <Link className="button" to="/change-orders">
+              Open Change Order Module
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/communications', project.id)}>
+              Owner Approval Watch
+            </Link>
+          </PageActionBar>
+          {project.changeOrders.length ? (
+            <ChangeOrderList changeOrders={project.changeOrders} />
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Change Orders"
+              title="No change orders are visible"
+              detail="Awaiting change-order data."
+            />
+          )}
+        </Card>
+        <Card
+          title="Scope Packet And Field Watch"
+          subtitle="Scope coverage, owner follow-through, and sequencing."
+        >
+          <div className="stack">
+            <PageDataRow
+              to={getProjectScopedModulePath('/documents', project.id)}
+              title={<strong>Scope packet coverage</strong>}
+              detail={
+                changeOrderDocumentCount
+                  ? `${changeOrderDocumentCount} change-order-linked document${changeOrderDocumentCount === 1 ? '' : 's'} are already visible from the project hub.`
+                  : 'Pending scope needs visible project packet.'
+              }
+              meta={
+                latestUpload ? (
+                  <>
+                    <span>{latestUpload.name}</span>
+                    <span>{recordOnlyDocumentCount} record-only file{recordOnlyDocumentCount === 1 ? '' : 's'}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={changeOrderDocumentCount ? 'success' : 'warning'}>
+                  {changeOrderDocumentCount ? 'docs' : 'watch'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={<strong>Owner approval lane</strong>}
+              detail={
+                ownerWorkflowRows.length
+                  ? `${ownerWorkflowRows.length} owner or billing workflow${ownerWorkflowRows.length === 1 ? '' : 's'} are already carrying project-linked scope pressure.`
+                  : 'No owner packet elevated yet.'
+              }
+              meta={
+                ownerWorkflowRows[0] ? (
+                  <>
+                    <span>{ownerWorkflowRows[0].workflow.title}</span>
+                    <span>{ownerWorkflowRows[0].nextActionLabel}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={ownerWorkflowRows.length ? 'warning' : 'neutral'}>
+                  {ownerWorkflowRows.length ? 'owner' : 'clear'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={scopedSchedulePath}
+              title={<strong>Field sequencing watch</strong>}
+              detail={
+                delayedScheduleItems[0]
+                  ? `${delayedScheduleItems[0].title} is ${delayedScheduleItems[0].status.toLowerCase()} while scope movement is still open.`
+                  : nextInspection
+                    ? `${nextInspection.inspectionType} on ${formatCompactDate(nextInspection.scheduledDate)} is the clearest timing point that open scope can affect.`
+                    : `${project.nextMilestone} remains the next sequencing point tied to open scope.`
+              }
+              meta={
+                <span>
+                  {pendingChangeOrders.reduce(
+                    (total, changeOrder) => total + changeOrder.timeExtensionDays,
+                    0,
+                  )}{' '}
+                  total day extension
+                </span>
+              }
+              side={<PageTag tone={delayedScheduleItems.length ? 'warning' : 'info'}>schedule</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/finance', project.id)}
+              title={
+                <strong>
+                  {project.financialMode === 'Budget-Only Project'
+                    ? 'Budget and margin watch'
+                    : 'Invoice and margin watch'}
+                </strong>
+              }
+              detail={
+                project.financialMode === 'Budget-Only Project'
+                  ? `${formatCurrency(openChangeOrderValue)} in pending scope still sits outside the approved rehab budget watch.`
+                  : `${formatCurrency(openChangeOrderValue)} in pending scope still sits outside approved contract value.`
+              }
+              meta={
+                <>
+                  <span>
+                    {project.financialMode === 'Budget-Only Project'
+                      ? `${formatCurrency(project.finance.remainingBudget)} remaining budget`
+                      : `${formatCurrency(project.finance.outstandingReceivables)} open receivables`}
+                  </span>
+                  <span>{formatCurrency(project.finance.approvedChangeOrderValue)} approved so far</span>
+                </>
+              }
+              side={<PageTag tone={openChangeOrderValue ? 'warning' : 'success'}>finance</PageTag>}
+            />
+          </div>
+        </Card>
+        <Card
+          title="Approval And Money Watch"
+          subtitle="Open approvals and money posture."
+        >
+          <div className="stack">
+            {pendingChangeOrders.length ? (
+              pendingChangeOrders.map((changeOrder) => (
+                <PageDataRow
+                  key={changeOrder.id}
+                  to="/change-orders"
+                  title={<strong>{changeOrder.title}</strong>}
+                  detail={`${changeOrder.approvalStatus} · ${changeOrder.invoiceImpact}`}
+                  meta={
+                    <>
+                      <span>{formatCurrency(changeOrder.addedCost - changeOrder.creditAmount)}</span>
+                      <span>{changeOrder.timeExtensionDays} day extension</span>
+                    </>
+                  }
+                  side={<PageTag tone={getStatusTone(changeOrder.approvalStatus)}>{changeOrder.approvalStatus}</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Scope Watch"
+                title="No open change-order follow-through is visible"
+                detail="No pending approvals."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Punch List') {
+    return (
+      <div className="detail-card-grid">
+        <Card title="Punch Summary" subtitle="Closeout issues.">
+          <PageActionBar compact>
+            <Link className="button" to="/punch-list">
+              Open Punch Module
+            </Link>
+            <Link className="button button-secondary" to="/closeout">
+              Open Closeout
+            </Link>
+          </PageActionBar>
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Open</span>
+              <strong>{project.punchItems.filter((item) => item.status === 'Open').length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Scheduled</span>
+              <strong>
+                {project.punchItems.filter((item) => item.status === 'Scheduled').length}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Needs review</span>
+              <strong>
+                {project.punchItems.filter((item) => item.status === 'Needs review').length}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Visible punch</span>
+              <strong>{openPunchItems.length}</strong>
+            </div>
+          </div>
+        </Card>
+        <Card title="Punch Queue" subtitle="Responsibility, due date, notes.">
+          {project.punchItems.length ? (
+            <PunchList items={project.punchItems} />
+          ) : (
+            <PageStatePanel
+              kind="no-results"
+              eyebrow="Punch Queue"
+              title="No punch items are visible"
+              detail="Awaiting closeout records."
+            />
+          )}
+        </Card>
+        <Card
+          title="Walkthrough And Verification Watch"
+          subtitle="Area-based closeout pressure and verification."
+        >
+          <div className="stack">
+            {openPunchItems.length ? (
+              openPunchItems.slice(0, 4).map((item) => (
+                <PageDataRow
+                  key={item.id}
+                  to="/punch-list"
+                  title={<strong>{item.title}</strong>}
+                  detail={`${item.area} · ${item.responsibleTrade}`}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(item.dueDate)}</span>
+                      <span>{item.notes}</span>
+                    </>
+                  }
+                  side={<PageTag tone={getStatusTone(item.status)}>{item.status}</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Walkthrough"
+                title="No open punch follow-through is visible"
+                detail="No punch items visible."
+              />
+            )}
+          </div>
+        </Card>
+        <Card
+          title="Closeout And Return-Visit Watch"
+          subtitle="Punch, turnover, owner handoff, and return visits."
+        >
+          <div className="stack">
+            <PageDataRow
+              to="/closeout"
+              title={<strong>Turnover readiness</strong>}
+              detail={
+                closeoutPendingCount
+                  ? `${closeoutPendingCount} closeout checklist item${closeoutPendingCount === 1 ? '' : 's'} still need attention before turnover is fully calm.`
+                  : 'Turnover checklist is steady.'
+              }
+              meta={
+                <>
+                  <span>{project.closeout.warrantyItems.length} warranty item{project.closeout.warrantyItems.length === 1 ? '' : 's'}</span>
+                  <span>{openPunchItems.length} open punch item{openPunchItems.length === 1 ? '' : 's'}</span>
+                </>
+              }
+              side={<PageTag tone={closeoutPendingCount ? 'warning' : 'success'}>closeout</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/documents', project.id)}
+              title={<strong>Proof and packet coverage</strong>}
+              detail={
+                closeoutDocumentCount
+                  ? `${closeoutDocumentCount} closeout-linked document${closeoutDocumentCount === 1 ? '' : 's'} are already visible from the project hub.`
+                  : 'Closeout and punch need document proof.'
+              }
+              meta={
+                latestUpload ? (
+                  <>
+                    <span>{latestUpload.name}</span>
+                    <span>{projectVisibleDocuments.length} project-visible file{projectVisibleDocuments.length === 1 ? '' : 's'}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={closeoutDocumentCount ? 'success' : 'warning'}>docs</PageTag>}
+            />
+            <PageDataRow
+              to={scopedSchedulePath}
+              title={<strong>Return-visit timing</strong>}
+              detail={
+                delayedScheduleItems[0]
+                  ? `${delayedScheduleItems[0].title} is ${delayedScheduleItems[0].status.toLowerCase()} and can still affect punch completion.`
+                  : nextInspection
+                    ? `${nextInspection.inspectionType} on ${formatCompactDate(nextInspection.scheduledDate)} remains the next inspection-linked return-visit anchor.`
+                    : 'No delayed visit is currently elevated from the schedule lane.'
+              }
+              meta={
+                latestScheduledTrade ? (
+                  <>
+                    <span>{latestScheduledTrade.company}</span>
+                    <span>{formatCompactDate(latestScheduledTrade.scheduledDate)}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={delayedScheduleItems.length ? 'warning' : 'info'}>timing</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={<strong>Owner handoff watch</strong>}
+              detail={
+                projectCommunicationCoverage?.pendingItems
+                  ? `${projectCommunicationCoverage.pendingItems} owner-facing item${projectCommunicationCoverage.pendingItems === 1 ? '' : 's'} are still active around turnover and billing handoff.`
+                  : 'No owner closeout item elevated.'
+              }
+              meta={
+                ownerWorkflowRows[0] ? (
+                  <>
+                    <span>{ownerWorkflowRows[0].workflow.title}</span>
+                    <span>{ownerWorkflowRows[0].workflow.status}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={projectCommunicationCoverage?.pendingItems ? 'warning' : 'neutral'}>
+                  owner
+                </PageTag>
+              }
+            />
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Logs') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Field Memory Summary"
+          subtitle="Weather, crew, blockers, and owner context."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Daily logs</span>
+              <strong>{project.logs.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Photos</span>
+              <strong>{project.logs.reduce((total, log) => total + log.photos, 0)}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Recent completions</span>
+              <strong>{recentCompletions.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Blocker notes</span>
+              <strong>{project.logs.filter((log) => log.blockers && log.blockers !== 'None').length}</strong>
+            </div>
+          </div>
+        </Card>
+
+        <Card
+          title="Field Signal Watch"
+          subtitle="Blockers, deliveries, inspections, and record coverage."
+        >
+          <div className="stack">
+            <PageDataRow
+              to="/tasks"
+              title={<strong>Blocker and task posture</strong>}
+              detail={
+                latestLog
+                  ? latestLog.blockers
+                  : 'Blocker posture from task lane.'
+              }
+              meta={
+                latestLog ? (
+                  <>
+                    <span>{latestLog.linkedTask}</span>
+                    <span>{blockedTasks.length} blocked task{blockedTasks.length === 1 ? '' : 's'}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={blockedTasks.length ? 'warning' : 'success'}>tasks</PageTag>}
+            />
+            <PageDataRow
+              to={scopedDeliverySchedulePath}
+              title={<strong>Delivery and inspection movement</strong>}
+              detail={
+                latestLog
+                  ? `${latestLog.deliveries} · ${latestLog.inspectionActivity}`
+                  : 'Appears when latest journal entry visible.'
+              }
+              meta={
+                nextInspection ? (
+                  <>
+                    <span>{nextInspection.inspectionType}</span>
+                    <span>{formatCompactDate(nextInspection.scheduledDate)}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={delayedScheduleItems.length ? 'warning' : 'info'}>schedule</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/documents', project.id)}
+              title={<strong>Photo and doc trail</strong>}
+              detail={
+                dailyLogDocumentCount
+                  ? `${dailyLogDocumentCount} daily-log-linked document${dailyLogDocumentCount === 1 ? '' : 's'} are already supporting field memory on this job.`
+                  : 'Field memory visible; hub light on files.'
+              }
+              meta={
+                latestUpload ? (
+                  <>
+                    <span>{latestUpload.name}</span>
+                    <span>{latestLog?.photos ?? 0} photo{latestLog?.photos === 1 ? '' : 's'} on latest log</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={dailyLogDocumentCount ? 'success' : 'warning'}>docs</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/communications', project.id)}
+              title={<strong>Owner update posture</strong>}
+              detail={
+                latestLog
+                  ? latestLog.clientConversations
+                  : 'Surfaces when journal has communication.'
+              }
+              meta={
+                projectCommunicationCoverage ? (
+                  <>
+                    <span>{projectCommunicationCoverage.pendingItems} pending item{projectCommunicationCoverage.pendingItems === 1 ? '' : 's'}</span>
+                    <span>
+                      {projectCommunicationCoverage.nextTouchDate
+                        ? `Next touch ${formatCompactDate(projectCommunicationCoverage.nextTouchDate)}`
+                        : projectCommunicationCoverage.lastDeliveryDate
+                          ? `Last delivery ${formatCompactDate(projectCommunicationCoverage.lastDeliveryDate)}`
+                          : 'No recent owner delivery logged'}
+                    </span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={projectCommunicationCoverage?.pendingItems ? 'warning' : 'info'}>
+                  owner
+                </PageTag>
+              }
+            />
+          </div>
+        </Card>
+
+        <Card title="Daily Logs / Site Journal" subtitle="Weather, crew, blockers, deliveries, and project memory.">
+          <div className="stack">
+            <PageActionBar compact>
+              <Link className="button" to={getProjectScopedModulePath('/logs', project.id)}>
+                Open Daily Logs Module
+              </Link>
+              <Link className="button button-secondary" to={getProjectScopedModulePath('/documents', project.id)}>
+                Review Photo / Doc Trail
+              </Link>
+            </PageActionBar>
+            {logRows.length ? (
+              logRows.map((log, index) => (
+                <details key={log.id} className="details-toggle" open={index === 0}>
+                  <summary>
+                    {formatLongDate(log.date)} · {log.weather} · {log.crewOnSite}
+                  </summary>
+                  <div className="details-body stack">
+                    <div className="detail-grid">
+                      <div className="detail-item">
+                        <span>Hours worked</span>
+                        <strong>{log.hoursWorked}</strong>
+                      </div>
+                      <div className="detail-item">
+                        <span>Photos</span>
+                        <strong>{log.photos}</strong>
+                      </div>
+                      <div className="detail-item">
+                        <span>Linked phase</span>
+                        <strong>{log.linkedPhase}</strong>
+                      </div>
+                      <div className="detail-item">
+                        <span>Linked task</span>
+                        <strong>{log.linkedTask}</strong>
+                      </div>
+                    </div>
+                    <p>
+                      <strong>Work completed:</strong> {log.workCompleted}
+                    </p>
+                    <p>
+                      <strong>Blockers:</strong> {log.blockers}
+                    </p>
+                    <p>
+                      <strong>Deliveries:</strong> {log.deliveries}
+                    </p>
+                    <p>
+                      <strong>Inspection activity:</strong> {log.inspectionActivity}
+                    </p>
+                    <p>
+                      <strong>Client conversations:</strong> {log.clientConversations}
+                    </p>
+                    <p>
+                      <strong>Safety note:</strong> {log.safetyNote}
+                    </p>
+                  </div>
+                </details>
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Site Journal"
+                title="No daily logs are visible"
+                detail="Field memory will appear here once the project carries daily log records."
+              />
+            )}
+          </div>
+        </Card>
+
+        <Card
+          title="Field Follow-Through"
+          subtitle="Field signals and next moves."
+        >
+          <div className="stack">
+            {logRows[0] ? (
+              <>
+                <PageDataRow
+                  to={getProjectScopedModulePath('/logs', project.id)}
+                  title={<strong>Latest blocker context</strong>}
+                  detail={logRows[0].blockers}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(logRows[0].date)}</span>
+                      <span>{logRows[0].linkedPhase}</span>
+                    </>
+                  }
+                  side={<PageTag tone={logRows[0].blockers && logRows[0].blockers !== 'None' ? 'warning' : 'success'}>field</PageTag>}
+                />
+                <PageDataRow
+                  to={getProjectScopedModulePath('/communications', project.id)}
+                  title={<strong>Latest owner conversation</strong>}
+                  detail={logRows[0].clientConversations}
+                  meta={
+                    <>
+                      <span>{logRows[0].crewOnSite}</span>
+                      <span>{logRows[0].weather}</span>
+                    </>
+                  }
+                  side={<PageTag tone="info">owner</PageTag>}
+                />
+              </>
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Field Follow-Through"
+                title="No field follow-through is visible"
+                detail="The local project record is not currently surfacing a latest log entry with blocker, delivery, or owner-update context."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Team / Vendors') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Coverage Summary"
+          subtitle="Internal ownership, trade posture, and packet readiness."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Internal contacts</span>
+              <strong>{project.team.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Outside partners</span>
+              <strong>{vendors.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Coverage watch</span>
+              <strong>{vendorCoverageWatch.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Packet ready</span>
+              <strong>{vendors.filter((vendor) => vendor.packetReady).length}</strong>
+            </div>
+          </div>
+        </Card>
+
+        <Card
+          title="Coverage And Trade Handoff"
+          subtitle="Internal ownership, trades, and payout watch."
+        >
+          <div className="stack">
+            <PageDataRow
+              to="/team"
+              title={<strong>Internal owner coverage</strong>}
+              detail={`${project.siteLead} is the clearest site lead while ${project.team.length} internal contact${project.team.length === 1 ? '' : 's'} remain linked to the job.`}
+              meta={
+                project.team[0] ? (
+                  <>
+                    <span>{project.team[0].name}</span>
+                    <span>{project.team[0].role}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={project.team.length ? 'success' : 'warning'}>team</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/vendors', project.id)}
+              title={<strong>Lead trade partner</strong>}
+              detail={
+                latestScheduledTrade
+                  ? `${latestScheduledTrade.company} is clearest handoff.`
+                  : 'No lead trade partner scheduled.'
+              }
+              meta={
+                latestScheduledTrade ? (
+                  <>
+                    <span>{latestScheduledTrade.trade}</span>
+                    <span>{formatCompactDate(latestScheduledTrade.scheduledDate)}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag
+                  tone={
+                    latestScheduledTrade?.complianceStatus === 'missing'
+                      ? 'danger'
+                      : latestScheduledTrade?.packetReady
+                        ? 'success'
+                        : 'warning'
+                  }
+                >
+                  {latestScheduledTrade?.packetReady ? 'ready' : 'watch'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={scopedSchedulePath}
+              title={<strong>Trade schedule watch</strong>}
+              detail={
+                delayedScheduleItems[0]
+                  ? `${delayedScheduleItems[0].title} is ${delayedScheduleItems[0].status.toLowerCase()} while trade coverage is still active.`
+                  : latestScheduledTrade
+                    ? `${latestScheduledTrade.company} is next up on ${formatCompactDate(latestScheduledTrade.scheduledDate)}.`
+                    : 'No delayed visit or trade elevated.'
+              }
+              meta={
+                <span>{vendors.length} outside partner row{vendors.length === 1 ? '' : 's'} linked</span>
+              }
+              side={<PageTag tone={delayedScheduleItems.length ? 'warning' : 'info'}>schedule</PageTag>}
+            />
+            <PageDataRow
+              to={getProjectScopedModulePath('/finance', project.id)}
+              title={<strong>Quote and payout watch</strong>}
+              detail={
+                paymentWatchCount
+                  ? `${paymentWatchCount} partner payout or payment-status item${paymentWatchCount === 1 ? '' : 's'} still need follow-through.`
+                  : 'Outside-trade payout is steady.'
+              }
+              meta={
+                <>
+                  <span>{formatCurrency(totalVendorQuoteAmount)} total quoted coverage</span>
+                  <span>{vendorCoverageWatch.length} compliance / packet watch</span>
+                </>
+              }
+              side={<PageTag tone={paymentWatchCount ? 'warning' : 'success'}>finance</PageTag>}
+            />
+          </div>
+        </Card>
+
+        <Card title="Internal Team" subtitle="Job contacts and internal ownership.">
+          <PageActionBar compact>
+            <Link className="button" to="/team">
+              Open Team Surface
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/vendors', project.id)}>
+              Open Vendor Surface
+            </Link>
+          </PageActionBar>
+          <div className="stack">
+            {project.team.length ? (
+              project.team.map((member) => (
+                <PageDataRow
+                  key={member.name}
+                  title={<strong>{member.name}</strong>}
+                  detail={`${member.role} · ${member.company}`}
+                  side={<span>{member.phone}</span>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Team"
+                title="No internal team contacts are visible"
+                detail="Project ownership and field contacts will appear here once the local project record carries team assignments."
+              />
+            )}
+          </div>
+        </Card>
+        <Card title="Vendors / Subs" subtitle="Outside trades, quotes, and schedule context.">
+          <div className="stack">
+            {vendors.length ? (
+              vendors.map((vendor) => (
+                <PageDataRow
+                  key={vendor.id}
+                  to={getVendorDetailPath(vendor.id, project.id)}
+                  title={
+                    <div className="row-title">
+                      <strong>{vendor.company}</strong>
+                      <Badge tone="neutral">{vendor.trade}</Badge>
+                      <PageTag
+                        tone={
+                          vendor.complianceStatus === 'missing'
+                            ? 'danger'
+                            : vendor.complianceStatus === 'expiring-soon'
+                              ? 'warning'
+                              : 'success'
+                        }
+                      >
+                        {vendor.complianceStatus}
+                      </PageTag>
+                    </div>
+                  }
+                  detail={`${vendor.contact} · ${vendor.paymentStatus}`}
+                  meta={
+                    <>
+                      <span>{formatCompactDate(vendor.scheduledDate)}</span>
+                      <span>{formatCurrency(vendor.quoteAmount)}</span>
+                      <span>{vendor.packetReady ? 'packet ready' : 'packet pending'}</span>
+                    </>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Vendor Coverage"
+                title="No outside partner rows are visible"
+                detail="Vendor and trade coverage will appear here once the project links to assigned vendor or subcontractor records."
+              />
+            )}
+          </div>
+        </Card>
+        <Card
+          title="Coverage Watch"
+          subtitle="Outside partner gaps and watch."
+        >
+          <div className="stack">
+            {vendorCoverageWatch.length ? (
+              vendorCoverageWatch.slice(0, 4).map((vendor) => (
+                <PageDataRow
+                  key={`${vendor.id}-watch`}
+                  to={getVendorDetailPath(vendor.id, project.id)}
+                  title={<strong>{vendor.company}</strong>}
+                  detail={`${vendor.contact} · ${vendor.paymentStatus}`}
+                  meta={
+                    <>
+                      <span>{vendor.trade}</span>
+                      <span>{vendor.packetReady ? 'packet ready' : 'packet pending'}</span>
+                    </>
+                  }
+                  side={
+                    <PageTag
+                      tone={
+                        vendor.complianceStatus === 'missing'
+                          ? 'danger'
+                          : 'warning'
+                      }
+                    >
+                      {vendor.complianceStatus === 'current' ? 'packet' : vendor.complianceStatus}
+                    </PageTag>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Coverage Watch"
+                title="No vendor or coverage gaps are visible"
+                detail="The current vendor lane is not surfacing a missing packet, expiring compliance item, or outside partner gap."
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    )
+  }
+
+  if (activeTab === 'Selections') {
+    return (
+      <div className="detail-card-grid">
+        <Card
+          title="Selection Summary"
+          subtitle="Allowance, vendor, owner decision pressure."
+        >
+          <div className="mini-stat-grid">
+            <div className="phase-mini-stat">
+              <span>Total selections</span>
+              <strong>{project.selections.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Pending decisions</span>
+              <strong>{pendingSelections.length}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Installed / delivered</span>
+              <strong>
+                {project.selections.filter((selection) =>
+                  ['Installed', 'Delivered'].includes(selection.approvalStatus),
+                ).length}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Actual committed</span>
+              <strong>
+                {formatCurrency(
+                  project.selections.reduce((total, selection) => total + selection.actualCost, 0),
+                )}
+              </strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Spec coverage</span>
+              <strong>{selectionDocumentCount}</strong>
+            </div>
+            <div className="phase-mini-stat">
+              <span>Over allowance</span>
+              <strong>{overAllowanceSelections.length}</strong>
+            </div>
+          </div>
+        </Card>
+
+        <Card title="Selections / Finish Register" subtitle="Allowance posture, vendor context, and install timing.">
+          <PageActionBar compact>
+            <Link className="button" to={getProjectScopedModulePath('/communications', project.id)}>
+              Owner Approval Watch
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/documents', project.id)}>
+              Review Specs
+            </Link>
+            <Link className="button button-secondary" to={getProjectScopedModulePath('/vendors', project.id)}>
+              Vendor Coverage
+            </Link>
+          </PageActionBar>
+          <div className="stack">
+            {project.selections.length ? (
+              project.selections.map((selection) => (
+                <PageDataRow
+                  key={selection.id}
+                  eyebrow={selection.category}
+                  title={
+                    <div className="row-title">
+                      <strong>{selection.selectedItem}</strong>
+                      <Badge
+                        tone={
+                          ['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus)
+                            ? 'success'
+                            : 'warning'
+                        }
+                      >
+                        {selection.approvalStatus}
+                      </Badge>
+                    </div>
+                  }
+                  detail={`${selection.vendor} · lead time ${selection.leadTime}`}
+                  meta={
+                    <>
+                      <span>Allowance {formatCurrency(selection.allowanceAmount)}</span>
+                      <span>Actual {formatCurrency(selection.actualCost)}</span>
+                      <span>
+                        {selection.actualCost > selection.allowanceAmount
+                          ? `${formatCurrency(selection.actualCost - selection.allowanceAmount)} over`
+                          : `${formatCurrency(selection.allowanceAmount - selection.actualCost)} under`}
+                      </span>
+                      <span>Install {formatCompactDate(selection.installDate)}</span>
+                    </>
+                  }
+                  side={
+                    <PageTag
+                      tone={
+                        ['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus)
+                          ? 'success'
+                          : selection.actualCost > selection.allowanceAmount
+                            ? 'warning'
+                            : 'info'
+                      }
+                    >
+                      {selection.actualCost > selection.allowanceAmount ? 'watch' : 'lane'}
+                    </PageTag>
+                  }
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="no-results"
+                eyebrow="Selections"
+                title="No project selections are visible"
+                detail="Selections and finish decisions will appear here once the local project record carries selection data."
+              />
+            )}
+          </div>
+        </Card>
+
+        <Card
+          title="Procurement And Spec Watch"
+          subtitle="Records, installs, and vendors."
+        >
+          <div className="stack">
+            <PageDataRow
+              to={getProjectScopedModulePath('/documents', project.id)}
+              title={<strong>Selection record coverage</strong>}
+              detail={
+                selectionDocumentCount
+                  ? `${selectionDocumentCount} project-visible selection record${selectionDocumentCount === 1 ? '' : 's'} are already supporting the current finish lane.`
+                  : 'No visible selection supporting decisions.'
+              }
+              meta={
+                latestLog ? (
+                  <>
+                    <span>{latestLog.linkedPhase}</span>
+                    <span>{latestLog.clientConversations}</span>
+                  </>
+                ) : undefined
+              }
+              side={
+                <PageTag tone={selectionDocumentCount ? 'success' : 'warning'}>
+                  {selectionDocumentCount ? 'docs' : 'watch'}
+                </PageTag>
+              }
+            />
+            <PageDataRow
+              to={
+                vendors[0]
+                  ? getVendorDetailPath(vendors[0].id, project.id)
+                  : getProjectScopedModulePath('/vendors', project.id)
+              }
+              title={<strong>Vendor packet and trade handoff</strong>}
+              detail={`${vendors.length} outside partner row${vendors.length === 1 ? '' : 's'} are tied to this job, with ${vendorCoverageWatch.length} still on watch.`}
+              meta={
+                <>
+                  <span>{vendors[0]?.company ?? 'No lead trade partner assigned'}</span>
+                  <span>{vendors[0]?.packetReady ? 'packet ready' : 'packet pending'}</span>
+                </>
+              }
+              side={<PageTag tone={vendorCoverageWatch.length ? 'warning' : 'success'}>trade</PageTag>}
+            />
+            <PageDataRow
+              to={scopedSchedulePath}
+              title={<strong>Next install handoff</strong>}
+              detail={
+                nextSelectionInstall
+                  ? `${nextSelectionInstall.category} is the clearest next finish move with ${nextSelectionInstall.leadTime} lead time.`
+                  : 'No pending install visible.'
+              }
+              meta={
+                nextSelectionInstall ? (
+                  <>
+                    <span>{formatCompactDate(nextSelectionInstall.installDate)}</span>
+                    <span>{nextSelectionInstall.vendor}</span>
+                  </>
+                ) : undefined
+              }
+              side={<PageTag tone={nextSelectionInstall ? 'info' : 'neutral'}>install</PageTag>}
+            />
+          </div>
+        </Card>
+
+        <Card
+          title="Decision Watch"
+          subtitle="Finish and allowance items impacting scope."
+        >
+          <div className="stack">
+            {pendingSelections.length ? (
+              pendingSelections.map((selection) => (
+                <PageDataRow
+                  key={`${selection.id}-watch`}
+                  to={getProjectScopedModulePath('/communications', project.id)}
+                  title={<strong>{selection.category}</strong>}
+                  detail={`${selection.selectedItem} · ${selection.approvalStatus}`}
+                  meta={
+                    <>
+                      <span>{selection.vendor}</span>
+                      <span>{selection.leadTime}</span>
+                    </>
+                  }
+                  side={<PageTag tone={getStatusTone(selection.approvalStatus)}>{selection.approvalStatus}</PageTag>}
+                />
+              ))
+            ) : (
+              <PageStatePanel
+                kind="empty"
+                eyebrow="Decision Watch"
+                title="No pending selection pressure is visible"
+                detail="The current selection lane is not surfacing owner decisions or vendor lead-time pressure that still needs follow-through."
+              />
+            )}
+          </div>
+        </Card>
+
+        <PageStatePanel
+          kind="upgrade"
+          eyebrow="Selections State"
+          title="Selections are more operational here, but still remain an embedded project lane"
+          detail="This tab now carries stronger decision visibility, but dedicated selection workflow depth, richer comparison, and write-backed approval history are still deferred until later maturity waves."
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="detail-card-grid">
+      <Card title="Closeout Summary" subtitle="Turnover readiness, punch posture, and final-packet visibility.">
+        <PageActionBar compact>
+          <Link className="button" to="/closeout">
+            Open Closeout Module
+          </Link>
+          <Link className="button button-secondary" to="/punch-list">
+            Open Punch Module
+          </Link>
+        </PageActionBar>
+        <div className="mini-stat-grid">
+          <div className="phase-mini-stat">
+            <span>Open punch</span>
+            <strong>{openPunchItems.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Warranty items</span>
+            <strong>{project.closeout.warrantyItems.length}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>Pending owner items</span>
+            <strong>{projectCommunicationCoverage?.pendingItems ?? 0}</strong>
+          </div>
+          <div className="phase-mini-stat">
+            <span>{watchMetric.label}</span>
+            <strong>{formatCurrency(watchMetric.value)}</strong>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Closeout Package" subtitle="Final paperwork, manuals, and turnover readiness.">
+        <div className="stack">
+          {closeoutReadinessRows.map((row) => (
+            <PageDataRow
+              key={row.id}
+              title={<strong>{row.label}</strong>}
+              detail={row.value}
+              side={<PageTag tone={getStatusTone(row.value)}>{row.value}</PageTag>}
+            />
+          ))}
+        </div>
+      </Card>
+      <Card title="Warranty / Special Tracking" subtitle="Warranty items and project-specific handoff notes.">
+        <div className="stack">
+          {project.closeout.warrantyItems.length ? (
+            project.closeout.warrantyItems.map((item) => (
+              <PageDataRow
+                key={item.id}
+                title={<strong>{item.itemCovered}</strong>}
+                detail={`${item.vendor} · ${item.notes}`}
+                meta={
+                  <>
+                    <span>{formatCompactDate(item.issueDate)}</span>
+                    <span>{formatCompactDate(item.expirationDate)}</span>
+                  </>
+                }
+              />
+            ))
+          ) : (
+            <PageStatePanel
+              kind="empty"
+              eyebrow="Warranty"
+              title="No warranty items are visible"
+              detail="Warranty tracking will surface here when the project closeout record carries warranty items or special handoff coverage."
+            />
+          )}
+        </div>
+      </Card>
+      <PageStatePanel
+        kind="upgrade"
+        eyebrow="Closeout State"
+        title="Closeout is more useful here, but still remains a partial project lane"
+        detail="The closeout tab now carries stronger packet and warranty posture, but automated turnover sequencing, live owner packet delivery, and backend-backed handoff retention are still intentionally deferred."
+      />
+    </div>
+  )
+}
+
+export default function ProjectDetail() {
+  const { id } = useParams()
+  const { active: fieldModeActive } = useBuildFieldMode()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const searchParamsKey = searchParams.toString()
+  const workbenchContext = getProjectWorkbenchContext(searchParams)
+  const returnToProjectsPath = workbenchContext ? getProjectsWorkbenchPath(workbenchContext) : '/projects'
+  const returnToProjectsLabel = workbenchContext
+    ? getProjectsWorkbenchLabel(workbenchContext)
+    : 'Projects'
+  const openingIntentLabel = workbenchContext
+    ? getProjectWorkbenchIntentLabel(workbenchContext.intent)
+    : null
+  const requestedTab = searchParams.get('tab')
+  const [activeModule, setActiveModule] = useState<ProjectWorkspaceModuleId>(
+    getRequestedProjectModule(requestedTab, fieldModeActive),
+  )
+  const [activeTab, setActiveTab] = useState<TabKey>(
+    isProjectDetailTabKey(requestedTab) ? requestedTab : 'Overview',
+  )
+  const { value, loading, error, refresh } = useBuildView(
+    async (buildProvider) => {
+      if (!id) {
+        return null
+      }
+
+      const [project, vendorsResult, taskWorkspace, estimateWorkspace, financeOverview, communicationWorkspace, companyWorkspace] = await Promise.all([
+        buildProvider.repositories.projects.getProjectById(id),
+        buildProvider.repositories.vendors.listVendors({ projectId: id }),
+        buildProvider.services.tasks.getTaskWorkspace(),
+        buildProvider.services.estimates.getEstimateWorkspace({ projectId: id }),
+        buildProvider.services.finance.getFinanceOverview({ projectId: id }),
+        buildProvider.services.communications.getCommunicationWorkspace({ projectId: id }),
+        buildProvider.services.workspace.getCompanyWorkspaceView(),
+      ])
+
+      if (!project) {
+        return null
+      }
+
+      return {
+        project,
+        vendors: vendorsResult.items,
+        taskRows: taskWorkspace.tasks.filter((entry) => entry.task.projectId === id),
+        recentCompletions: taskWorkspace.recentCompletions.filter(
+          (entry) => entry.task.projectId === id,
+        ),
+        blockerLane: taskWorkspace.blockerLane.filter((entry) => entry.task.projectId === id),
+        estimateWorkspace,
+        financeOverview,
+        communicationWorkspace,
+        companyWorkspace,
+      }
+    },
+    [id],
+  )
+
+  useEffect(() => {
+    setActiveModule(getRequestedProjectModule(requestedTab, fieldModeActive))
+  }, [fieldModeActive, id, requestedTab])
+
+  if (!value && loading) {
+    return (
+      <PageShell className="project-detail-page-shell">
+        <PageStatePanel
+          kind="loading"
+          eyebrow="Loading State"
+          title="Preparing project workspace"
+          detail="The local provider is assembling the project workspace, vendor context, estimating posture, and shared task execution data."
+        />
+      </PageShell>
+    )
+  }
+
+  if (!value) {
+    return (
+      <PageShell className="project-detail-page-shell">
+        <PageStatePanel
+          kind="locked"
+          eyebrow="Provider State"
+          title="Project workspace data is not available"
+          detail={
+            error ??
+            'Workspace could not be prepared.'
+          }
+          actions={
+            <PageActionBar compact>
+              <button className="button" type="button" onClick={refresh}>
+                Retry Local View
+              </button>
+              <Link className="button button-secondary" to={returnToProjectsPath}>
+                Back To {returnToProjectsLabel}
+              </Link>
+            </PageActionBar>
+          }
+        />
+      </PageShell>
+    )
+  }
+
+  const project = value.project
+  const vendors = value.vendors
+  const taskRows = value.taskRows
+  const recentCompletions = value.recentCompletions
+  const blockerLane = value.blockerLane
+  const estimateWorkspace = value.estimateWorkspace
+  const financeOverview = value.financeOverview
+  const communicationWorkspace = value.communicationWorkspace
+  const companyWorkspace = value.companyWorkspace
+  const inspections = getInspectionEntries(project)
+  const nextInspection =
+    inspections.find((inspection) => inspection.scheduledDate >= TODAY) ?? inspections[0]
+  const latestUpload = [...project.documents].sort((left, right) =>
+    right.uploadedOn.localeCompare(left.uploadedOn),
+  )[0]
+  const nextDelivery =
+    project.schedule.find((item) => item.type === 'Delivery' && item.date >= TODAY) ??
+    project.schedule.find((item) => item.type === 'Delivery')
+  const scopedSchedulePath = getProjectScopedModulePath('/schedule', project.id)
+  const scopedDeliverySchedulePath = getProjectScheduleDeliveryPath(project.id)
+  const scopedDeliveryWatchPath = getProjectDeliveryWatchPath(project.id)
+  const recentActivity = getRecentActivity(project)
+  const latestActivity = recentActivity[0]
+  const overdueTasks = taskRows.filter((entry) => entry.overdue && entry.task.status !== 'Done')
+  const blockedTasks = taskRows.filter((entry) => entry.task.blocked)
+  const openTasks = taskRows.filter((entry) => entry.task.status !== 'Done')
+  const openPunchItems = project.punchItems.filter((item) => item.status !== 'Closed')
+  const pendingSelections = project.selections.filter(
+    (selection) => !['Approved', 'Installed', 'Delivered'].includes(selection.approvalStatus),
+  )
+  const pendingChangeOrders = project.changeOrders.filter(
+    (changeOrder) => changeOrder.approvalStatus !== 'Approved',
+  )
+  const revisedContractValue =
+    project.finance.contractValue + project.finance.approvedChangeOrderValue
+  const primaryFinancialMetric = getProjectPrimaryMetric(project)
+  const watchMetric = getProjectWatchMetric(project)
+  const profitLabel = getProjectProfitLabel(project.financialMode)
+  const profitValue = getProjectProfitValue(project)
+  const financialModules = getProjectFinancialModules(project)
+  const acquisitionTotal = getProjectAcquisitionTotal(project.finance)
+  const carryingBudget = getProjectCarryingCostBudget(project.finance)
+  const carryingActual = getProjectCarryingCostActual(project.finance)
+  const dispositionTarget = getProjectDispositionTarget(project.finance)
+  const dispositionCosts = getProjectDispositionCosts(project.finance)
+  const projectedOutcome = getProjectOutcomeValue(project.finance)
+  const estimateVariance = getProjectEstimateVariance(project, estimateWorkspace.items)
+  const nextTaskDue = [...taskRows]
+    .filter((entry) => entry.task.status !== 'Done')
+    .sort((left, right) => left.task.dueDate.localeCompare(right.task.dueDate))[0]
+  const ownerWorkflowRows = communicationWorkspace.workflows.slice(0, 3)
+  const projectCommunicationCoverage = communicationWorkspace.projectCoverage[0]
+  const projectPresetWatchRows = getProjectPresetWatchRows(project, companyWorkspace)
+  const leadTradePartner = vendors[0]
+  const topAlert = project.alerts[0]
+  const correctionRows = inspections.flatMap((inspection) =>
+    inspection.corrections.map((correction) => ({
+      id: `${inspection.id}-${correction}`,
+      inspectionType: inspection.inspectionType,
+      correction,
+      reinspectionDate: inspection.reinspectionDate,
+    })),
+  )
+  const projectNextAction = getProjectWorkbenchNextAction(project, TODAY)
+  const projectNextActionPath = getProjectDetailPath(
+    project.id,
+    projectNextAction.tab,
+    workbenchContext ? { ...workbenchContext, intent: 'next-action' } : { intent: 'next-action' },
+  )
+  const restoresSelectedProjectPreview = workbenchContext?.queueProject === project.id
+  const restoresExpandedRow = restoresSelectedProjectPreview && Boolean(workbenchContext?.queueDrawer)
+  const workbenchContextDetail = workbenchContext
+    ? [
+        openingIntentLabel,
+        workbenchContext.queueFilter && workbenchContext.queueFilter !== 'Active'
+          ? workbenchContext.queueFilter
+          : 'Active queue',
+        workbenchContext.queueMoneyMode &&
+        workbenchContext.queueMoneyMode !== 'All Money Modes'
+          ? workbenchContext.queueMoneyMode
+          : null,
+        workbenchContext.queuePhase && workbenchContext.queuePhase !== 'All Phases'
+          ? workbenchContext.queuePhase
+          : null,
+        workbenchContext.queueQuery
+          ? `search: "${workbenchContext.queueQuery}"`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null
+  const workbenchReturnDetail = workbenchContext
+    ? restoresExpandedRow
+      ? `${workbenchContextDetail} stays active, and returning restores this project with the ${workbenchContext.queueDrawer} expanded row still open.`
+      : restoresSelectedProjectPreview
+        ? `${workbenchContextDetail} stays active, and returning keeps this project selected inside the Projects workbench.`
+        : `${workbenchContextDetail} stays active, so returning restores the same queue posture around this job.`
+    : null
+  const financeModulePath = getProjectScopedModulePath('/finance', project.id)
+  const documentsModulePath = getProjectScopedModulePath('/documents', project.id)
+  const permitsModulePath = getProjectScopedModulePath('/permits', project.id)
+  const logsModulePath = getProjectScopedModulePath('/logs', project.id)
+  const vendorsModulePath = getProjectScopedModulePath('/vendors', project.id)
+  const communicationsModulePath = getProjectScopedModulePath('/communications', project.id)
+  const fieldCaptureModulePath = getProjectScopedModulePath('/field-capture', project.id)
+  const ownerCallHref = project.team[0]?.phone ? `tel:${project.team[0].phone}` : null
+  const ownerSmsHref = project.team[0]?.phone ? `sms:${project.team[0].phone}` : null
+  const tabControlDetail = `${tabDescriptions[activeTab]} ${blockedTasks.length} blocked tasks, ${projectCommunicationCoverage?.pendingItems ?? 0} owner or billing items, and ${openPunchItems.length} open punch records stay visible from the project rail.`
+  const activeTabRouteBase = tabRoutes[activeTab]
+  const activeTabRoute =
+    activeTab === 'Budget'
+      ? financeModulePath
+      : activeTab === 'Estimating'
+        ? getEstimateWorkspacePath({ projectId: project.id })
+      : activeTab === 'Docs'
+        ? documentsModulePath
+        : activeTab === 'Permits'
+          ? permitsModulePath
+          : activeTab === 'Logs'
+            ? logsModulePath
+            : activeTab === 'Team / Vendors'
+              ? vendorsModulePath
+              : activeTabRouteBase
+  const tabNavigatorItems: Array<{
+    tab: TabKey
+    eyebrow: string
+    detail: string
+    context: string
+    tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+  }> = [
+    {
+      tab: 'Overview',
+      eyebrow: 'Command',
+      detail: `${recentActivity.length} recent signals and ${blockedTasks.length} blocked tasks remain visible from the command summary.`,
+      context: 'Use Overview for the fastest project briefing before dropping into a deeper module lane.',
+      tone: blockedTasks.length ? 'warning' : 'success',
+    },
+    {
+      tab: 'Phases',
+      eyebrow: 'Sequencing',
+      detail: `${project.phases.length} phases are currently mapped around ${project.currentPhase}.`,
+      context: 'Keep sequencing visible beside job summary.',
+      tone: 'info',
+    },
+    {
+      tab: 'Tasks',
+      eyebrow: 'Execution',
+      detail: `${openTasks.length} open tasks and ${blockedTasks.length} blocked tasks sit in the shared execution lane.`,
+      context: 'Jump into the task lane when field progress or owner response starts slipping.',
+      tone: blockedTasks.length || overdueTasks.length ? 'danger' : 'success',
+    },
+    {
+      tab: 'Budget',
+      eyebrow: 'Money',
+      detail:
+        project.financialMode === 'Budget-Only Project'
+          ? `${formatCurrency(project.finance.remainingBudget)} remains against ${formatCurrency(project.finance.projectBudget)} of rehab budget with ${project.budgetUsedPercent}% already used.`
+          : `${formatCurrency(project.finance.outstandingReceivables)} remains open with ${project.budgetUsedPercent}% of the revised total already used.`,
+      context:
+        project.financialMode === 'Budget-Only Project'
+          ? 'Keep spend, budget, and profit visible.'
+          : 'Keep cost, collections, and profit visible.',
+      tone:
+        (supportsRevenueTracking(project.financialMode) && project.finance.outstandingReceivables > 0) ||
+        project.budgetUsedPercent >= 65
+          ? 'warning'
+          : 'success',
+    },
+    {
+      tab: 'Estimating',
+      eyebrow: 'Estimate',
+      detail: `${estimateWorkspace.items.length} estimate row${estimateWorkspace.items.length === 1 ? '' : 's'} are tied to this project with ${estimateWorkspace.items.reduce((total, item) => total + item.linkedVendorQuotes.length, 0)} quote packet${estimateWorkspace.items.reduce((total, item) => total + item.linkedVendorQuotes.length, 0) === 1 ? '' : 's'} in support.`,
+      context: 'Keep proposal, cost, and budget continuity visible.',
+      tone:
+        estimateWorkspace.items.some((item) => item.estimate.status === 'approved')
+          ? 'success'
+          : estimateWorkspace.items.length
+            ? 'info'
+            : 'warning',
+    },
+    {
+      tab: 'Schedule',
+      eyebrow: 'Field',
+      detail: `${project.schedule.length} scheduled events and ${inspections.length} inspections are shaping the next moves.`,
+      context: 'Use Schedule when inspections, deliveries, or milestone timing become the job’s main risk.',
+      tone: inspections.length ? 'warning' : 'info',
+    },
+    {
+      tab: 'Docs',
+      eyebrow: 'Records',
+      detail: `${project.documents.length} linked documents and ${latestUpload ? 'a recent upload' : 'no recent upload'} are visible.`,
+      context: 'Keeps file ownership visible in context.',
+      tone: latestUpload ? 'neutral' : 'warning',
+    },
+    {
+      tab: 'Permits',
+      eyebrow: 'Compliance',
+      detail: `${project.permits.length} permits and ${inspections.length} inspections are tied to this project.`,
+      context: 'Corrections, approvals, timing drive job.',
+      tone: nextInspection ? 'warning' : 'neutral',
+    },
+    {
+      tab: 'Change Orders',
+      eyebrow: 'Scope',
+      detail: `${pendingChangeOrders.length} open change orders still carry owner, schedule, or money follow-through.`,
+      context: 'Scope drift tied to approvals and finance.',
+      tone: pendingChangeOrders.length ? 'warning' : 'success',
+    },
+    {
+      tab: 'Punch List',
+      eyebrow: 'Turnover',
+      detail: `${openPunchItems.length} open punch items are still shaping closeout readiness.`,
+      context: 'Walkthrough, trade, verification.',
+      tone: openPunchItems.length ? 'warning' : 'success',
+    },
+    {
+      tab: 'Logs',
+      eyebrow: 'Field Memory',
+      detail: `${project.logs.length} daily logs and ${recentCompletions.length} recent completions frame current site movement.`,
+      context: 'Weather, blockers, deliveries together.',
+      tone: project.logs.length ? 'info' : 'neutral',
+    },
+    {
+      tab: 'Team / Vendors',
+      eyebrow: 'Coverage',
+      detail: `${project.team.length} internal team contacts and ${vendors.length} outside partners remain tied to the job.`,
+      context: 'Staffing, trade, coverage decisions.',
+      tone: vendors.length ? 'info' : 'neutral',
+    },
+    {
+      tab: 'Selections',
+      eyebrow: 'Owner Decisions',
+      detail: `${pendingSelections.length} pending selections still carry lead-time or approval posture.`,
+      context: 'Finish tied to vendor, allowance, timing.',
+      tone: pendingSelections.length ? 'warning' : 'success',
+    },
+    {
+      tab: 'Closeout',
+      eyebrow: 'Finish',
+      detail: `${project.closeout.warrantyItems.length} warranty records and ${openPunchItems.length} open punch items still shape turnover.`,
+      context:
+        project.financialMode === 'Budget-Only Project'
+          ? 'Signoff, packet, cost, warranty in finish.'
+          : 'Signoff, packet, invoice, warranty.',
+      tone: openPunchItems.length ? 'warning' : 'success',
+    },
+  ]
+  const activeTabItem =
+    tabNavigatorItems.find((item) => item.tab === activeTab) ?? tabNavigatorItems[0]
+  const activeTabSupportAction = (() => {
+    switch (activeTab) {
+      case 'Overview':
+      case 'Phases':
+        return { label: 'Open Task Lane', to: '/tasks' }
+      case 'Tasks':
+        return { label: 'Open Daily Logs', to: logsModulePath }
+      case 'Budget':
+        return { label: 'Open Change Orders', to: '/change-orders' }
+      case 'Estimating':
+        return { label: 'Open Budget Lane', to: financeModulePath }
+      case 'Schedule':
+      case 'Docs':
+        return { label: 'Open Permits', to: permitsModulePath }
+      case 'Permits':
+        return { label: 'Open Schedule', to: '/schedule' }
+      case 'Change Orders':
+      case 'Selections':
+        return { label: 'Owner Approval Watch', to: communicationsModulePath }
+      case 'Punch List':
+      case 'Closeout':
+        return { label: 'Open Punch Lane', to: '/punch-list' }
+      case 'Logs':
+        return { label: 'Open Documents', to: documentsModulePath }
+      case 'Team / Vendors':
+        return { label: 'Open Vendor Surface', to: vendorsModulePath }
+      default:
+        return null
+    }
+  })()
+  const sideRailActions: Array<{
+    id: string
+    label: string
+    detail: string
+    tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+    to?: string
+    onClick?: () => void
+  }> = [
+    activeTabRoute
+      ? {
+          id: 'open-active-lane',
+          label: `Open ${activeTab} Module`,
+          detail: `Use the standalone ${activeTab.toLowerCase()} surface when this lane needs deeper routing, fuller history, or richer workflow actions.`,
+          tone: 'info',
+          to: activeTabRoute,
+        }
+      : activeTab !== 'Overview'
+        ? {
+            id: 'return-overview',
+            label: 'Return To Overview',
+            detail: 'Fastest read on health, timing, money, owner.',
+            tone: 'neutral',
+            onClick: () => setActiveTab('Overview'),
+          }
+        : {
+            id: 'stay-overview',
+            label: 'Stay In Command Overview',
+            detail: 'Fastest briefing lane.',
+            tone: 'success',
+            onClick: () => setActiveTab('Overview'),
+          },
+    {
+      id: 'execution-watch',
+      label: 'Move Execution Pressure',
+      detail: `${blockedTasks.length} blocked, ${overdueTasks.length} overdue need follow-through.`,
+      tone: blockedTasks.length || overdueTasks.length ? 'danger' : 'info',
+      to: '/tasks',
+    },
+    {
+      id: 'owner-watch',
+      label: 'Advance Owner Workflow',
+      detail: `${projectCommunicationCoverage?.pendingItems ?? 0} owner/billing, ${pendingSelections.length} selections pending.`,
+      tone: projectCommunicationCoverage?.pendingItems || pendingSelections.length ? 'warning' : 'success',
+      to: communicationsModulePath,
+    },
+    {
+      id: 'document-watch',
+      label: 'Review Packet Visibility',
+      detail: `${project.documents.length} files visible, ${latestUpload ? latestUpload.name : 'no recent upload'} leading.`,
+      tone: latestUpload ? 'neutral' : 'warning',
+      to: documentsModulePath,
+    },
+    {
+      id: 'compliance-watch',
+      label: 'Advance Compliance Timing',
+      detail:
+        nextInspection
+          ? `${nextInspection.inspectionType} is next on ${formatCompactDate(nextInspection.scheduledDate)}.`
+          : 'Permit posture drives next move.',
+      tone: nextInspection ? getStatusTone(nextInspection.result) : 'warning',
+      to: permitsModulePath,
+    },
+    {
+      id: 'closeout-watch',
+      label: 'Keep Turnover Visible',
+      detail: `${openPunchItems.length} punch, ${project.closeout.warrantyItems.length} warranty shape finish.`,
+      tone: openPunchItems.length ? 'warning' : 'info',
+      to: '/closeout',
+    },
+  ]
+
+  const healthTone = project.health === 'At Risk' ? 'danger' : project.health === 'Watch' ? 'warning' : 'success'
+
+  const moduleNavCounts: Record<TabKey, number | null> = {
+    Overview: null,
+    Phases: project.phases.length,
+    Tasks: openTasks.length,
+    Budget: null,
+    Estimating: estimateWorkspace.items.length,
+    Schedule: project.schedule.length,
+    Docs: project.documents.length,
+    Permits: project.permits.length,
+    'Change Orders': pendingChangeOrders.length,
+    'Punch List': openPunchItems.length,
+    Logs: project.logs.length,
+    'Team / Vendors': vendors.length + project.team.length,
+    Selections: pendingSelections.length,
+    Closeout: null,
+  }
+
+  const moduleItems: ProjectModuleItem[] = [
+    { id: 'overview', label: 'Overview', count: blockedTasks.length + overdueTasks.length },
+    {
+      id: 'financials',
+      label: 'Financial Workspace',
+      count: estimateWorkspace.items.length + pendingChangeOrders.length,
+    },
+    { id: 'inspections', label: 'Inspections', count: inspections.length + correctionRows.length },
+    { id: 'documents', label: 'Documents', count: project.documents.length },
+    { id: 'progress', label: 'Progress', count: project.phases.length + openTasks.length },
+  ]
+
+  const statusItems: ProjectStatusItem[] = [
+    {
+      id: 'next-move',
+      label: 'Next Move',
+      value: projectNextAction.label,
+      detail: tabDisplayLabels[projectNextAction.tab],
+      tone: projectNextAction.tone,
+    },
+    {
+      id: 'money',
+      label: primaryFinancialMetric.label,
+      value: formatCurrency(primaryFinancialMetric.value),
+      detail:
+        project.financialMode === 'Budget-Only Project'
+          ? `${project.budgetUsedPercent}% used`
+          : `${formatCurrency(project.finance.receivedToDate)} received`,
+      tone: watchMetric.tone,
+    },
+    {
+      id: 'inspection',
+      label: 'Next Inspection',
+      value: nextInspection ? nextInspection.inspectionType : project.permitStatus,
+      detail: nextInspection ? formatCompactDate(nextInspection.scheduledDate) : 'No upcoming',
+      tone: nextInspection ? getStatusTone(nextInspection.result) : 'neutral',
+    },
+    {
+      id: 'blockers',
+      label: 'Blockers',
+      value: `${blockedTasks.length + overdueTasks.length}`,
+      detail: `${blockedTasks.length} blocked · ${overdueTasks.length} overdue`,
+      tone: blockedTasks.length || overdueTasks.length ? 'danger' : 'success',
+    },
+    {
+      id: 'health',
+      label: 'Health',
+      value: project.health,
+      detail: `${project.percentComplete}% complete`,
+      tone: healthTone,
+    },
+    {
+      id: 'timeline',
+      label: 'Timeline',
+      value: project.nextMilestone,
+      detail: formatCompactDate(project.nextMilestoneDate),
+      tone: 'info',
+    },
+  ]
+
+  const activeModuleTitle =
+    activeModule === 'overview'
+      ? 'Project Workspace'
+      : activeModule === 'financials'
+        ? 'Financial Workspace'
+        : activeModule === 'inspections'
+          ? 'Inspection Workspace'
+          : activeModule === 'documents'
+            ? 'Document Workspace'
+            : 'Progress Workspace'
+
+  const activeModuleSubtitle =
+    activeModule === 'overview'
+      ? 'Command view with strongest next moves.'
+      : activeModule === 'financials'
+        ? 'Budget, estimate carryover, and live project money posture in one active pane.'
+        : activeModule === 'inspections'
+          ? 'Permit status, timing, and corrections.'
+          : activeModule === 'documents'
+            ? 'Records, packet, and supporting output.'
+            : 'Phase, execution, and closeout posture.'
+
+  const activeModuleNav = (() => {
+    const items =
+      activeModule === 'overview'
+        ? [
+            ['#control-center', 'Control Center'],
+            ['#field-activity', 'Field Activity'],
+            ['#financial-handoff', 'Financial Handoff'],
+          ]
+        : activeModule === 'financials'
+          ? [
+              ['#financial-summary', 'Summary'],
+              ['#estimate-baseline', 'Estimator'],
+              ['#cost-watch', 'Cost Watch'],
+            ]
+          : activeModule === 'inspections'
+            ? [
+                ['#inspection-timeline', 'Timeline'],
+                ['#permit-watch', 'Permits'],
+                ['#correction-items', 'Corrections'],
+              ]
+            : activeModule === 'documents'
+              ? [
+                  ['#project-records', 'Records'],
+                  ['#packet-visibility', 'Visibility'],
+                  ['#output-links', 'Outputs'],
+                ]
+              : [
+                  ['#phase-workspace', 'Phases'],
+                  ['#execution-watch', 'Execution'],
+                  ['#closeout-watch', 'Closeout'],
+                ]
+
+    return (
+      <div className="project-pane-nav-strip">
+        {items.map(([href, label]) => (
+          <a key={href} className="project-pane-nav-item" href={href}>
+            {label}
+          </a>
+        ))}
+      </div>
+    )
+  })()
+
+  return (
+    <PageShell className="project-detail-page-shell">
+      <ProjectWorkspacePage
+        project={project}
+        vendors={vendors}
+        taskRows={taskRows}
+        recentCompletions={recentCompletions}
+        estimateWorkspace={estimateWorkspace}
+        financeOverview={financeOverview}
+        communicationWorkspace={communicationWorkspace}
+        companyWorkspace={companyWorkspace}
+        activeModule={activeModule}
+        onSelectModule={setActiveModule}
+        returnToProjectsPath={returnToProjectsPath}
+        returnToProjectsLabel={returnToProjectsLabel}
+        openingIntentLabel={openingIntentLabel}
+        onRefresh={refresh}
+      />
+    </PageShell>
+  )
+}

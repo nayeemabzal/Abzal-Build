@@ -1,0 +1,4 @@
+[
+  { "id": 1, "name": "Alice Johnson", "type": "Homeowner", "projects": [1] },
+  { "id": 2, "name": "Benson Builders", "type": "Company", "projects": [2] }
+]

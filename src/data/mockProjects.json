@@ -1,0 +1,35 @@
+{
+  "projects": [
+    {
+      "id": 1,
+      "name": "Maple St Renovation",
+      "client": "Alice Johnson",
+      "address": "123 Maple St",
+      "jobType": "Renovation",
+      "status": "Active",
+      "currentPhase": "Framing",
+      "percentComplete": 45,
+      "budget": { "estimate": 75000, "actual": 38000, "remaining": 37000 },
+      "phases": [
+        { "name": "Demolition", "status": "Complete" },
+        { "name": "Framing", "status": "In Progress" },
+        { "name": "Rough MEP", "status": "Pending" }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Oak Avenue Addition",
+      "client": "Benson Builders",
+      "address": "45 Oak Ave",
+      "jobType": "Addition",
+      "status": "Planning",
+      "currentPhase": "Precon",
+      "percentComplete": 10,
+      "budget": { "estimate": 120000, "actual": 10000, "remaining": 110000 },
+      "phases": [
+        { "name": "Demolition", "status": "Pending" },
+        { "name": "Framing", "status": "Pending" }
+      ]
+    }
+  ]
+}
